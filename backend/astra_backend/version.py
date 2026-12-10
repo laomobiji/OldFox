@@ -1,20 +1,20 @@
 """Central Source of Truth for AstraQuant version and branding.
 
-对外品牌 = `AstraQuant`；内部代号 = `ASTRA`（包名 `astra_backend` / `astra_gateway`
-与 `ASTRA_*` 环境变量键**有意保留**，理由见 `README.md` 的「品牌与内部代号」一节）。
+对外品牌 = `老狐狸 OldFox`；内部代号 = `ASTRA`（包名 `astra_backend` / `astra_gateway`
+与 `ASTRA_*` 环境变量键**有意保留**，避免破坏部署脚本与既有配置）。
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-__version__ = "9.2.1"
+__version__ = "1.0.0"
 APP_VERSION = f"v{__version__}"
-APP_NAME = "AstraQuant"
-APP_NAME_EN = "AstraQuant"
+APP_NAME = "老狐狸"
+APP_NAME_EN = "OldFox"
 #: 官方站点（页面内的 canonical / og:url 同源）。
 APP_SITE = "https://gate.astraquant.top"
 #: 官方仓库。
-APP_REPO = "https://github.com/laomobiji/AstraQuant-gate"
+APP_REPO = "https://github.com/laomobiji/OldFox"
 
 
 def active_site_url() -> str:
