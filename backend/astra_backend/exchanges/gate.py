@@ -432,6 +432,7 @@ class GateAdapter(BaseExchangeAdapter):
         timeout: float = 15.0,
         env: Any | None = None,
         attribute_channel: bool = False,
+        retry_safe: bool = False,
     ) -> Any:
         selected = self._resolve_runtime_env(env)
         key, secret = self._keys(selected)
@@ -469,9 +470,22 @@ class GateAdapter(BaseExchangeAdapter):
             method=method_upper,
         )
         try:
-            with _open_url(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8")
-                return _normalize_gate_ids(json.loads(raw)) if raw else None
+            # 跨境链路单次往返常在 1.5–2.6s，偶发 SSL EOF / URLError。读请求与显式声明
+            # 幂等的写请求（如撤销）重试，避免一次抖动就放弃"补挂保护腿"。
+            attempts = 3 if (method_upper == "GET" or retry_safe) else 1
+            for attempt in range(attempts):
+                try:
+                    with _open_url(req, timeout=timeout) as resp:
+                        raw = resp.read().decode("utf-8")
+                        return _normalize_gate_ids(json.loads(raw)) if raw else None
+                except HTTPError:
+                    raise
+                except GateAPIError:
+                    raise
+                except Exception:
+                    if attempt + 1 >= attempts:
+                        raise
+                    time.sleep(0.4 * (attempt + 1))
         except HTTPError as exc:
             raw = ""
             try:
@@ -939,6 +953,7 @@ class GateAdapter(BaseExchangeAdapter):
             "DELETE",
             f"/api/v4/futures/usdt/price_orders/{order_id}",
             env=env,
+            retry_safe=True,  # 撤单幂等：网络抖动后重试不会产生副作用
         )
 
     def attach_protective_orders(
