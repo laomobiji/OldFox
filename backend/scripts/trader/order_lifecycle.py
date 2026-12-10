@@ -1,0 +1,331 @@
+"""挂单生命周期回收（clean_stale_open_orders）与重启接管对账（reconcile_pending_orders，fail-closed）。"""
+from __future__ import annotations
+
+import inspect
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def _accepts_kwarg(fn: Any, kw: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return kw in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
+def _match_known_cid(order_cid: str, known_cids: Dict[str, Dict[str, Any]]) -> Optional[str]:
+    if not order_cid or not known_cids:
+        return None
+    if order_cid in known_cids:
+        return order_cid
+    for cid in known_cids:
+        if order_cid.endswith(f"-{cid}"):
+            return cid
+    return None
+
+try:
+    from scripts.risk_constants import LIMIT_ORDER_TTL_MINUTES, LIMIT_ORDER_DRIFT_ATR
+except Exception:
+    try:
+        from risk_constants import LIMIT_ORDER_TTL_MINUTES, LIMIT_ORDER_DRIFT_ATR
+    except Exception:
+        LIMIT_ORDER_TTL_MINUTES = 60
+        LIMIT_ORDER_DRIFT_ATR = 0.8
+
+
+def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
+                              *,
+                              load_open_intents,
+                              OPEN_INTENT_TTL_MS,
+                              _BROKEN_VENUES,
+                              current_environment,
+                              load_instruments,
+                              okx_rest,
+                              venue_registry) -> Tuple[bool, str]:
+    """Cancel stale entry orders; any inability to verify/cancel blocks the trading cycle.
+
+    OKX 单所：`okx_rest.pending_orders()` 列出在途挂单，超过 `STALE_MS`
+    且未被挂单对账判定归属（`keep_ord_ids`）的一律撤销；核验/撤销失败
+    fail-closed 拦本周期。
+    """
+    keep_ord_ids = keep_ord_ids or set()
+    STALE_MS = 240_000
+    try:
+        open_orders = okx_rest.pending_orders()
+    except Exception as exc:
+        return False, f"invalid open-orders response: {exc}"
+    now_ts = int(time.time() * 1000)
+    for order in open_orders:
+        inst_id = str(order.get("instId") or "")
+        order_id = str(order.get("ordId") or "")
+        if order_id and order_id in keep_ord_ids:
+            continue  # 挂单对账已判定归属（接管），不受超时生命周期清理影响
+        state = str(order.get("state", "live")).lower()
+        created_at = int(order.get("cTime", now_ts) or now_ts)
+        if state not in {"live", "partially_filled"} or not order_id or now_ts - created_at <= STALE_MS:
+            continue
+        try:
+            okx_rest.cancel_order(inst_id, order_id)
+        except Exception as exc:
+            return False, f"failed to cancel stale order {inst_id}/{order_id}: {exc}"
+        print(f"[挂单生命周期管理] 自动撤销超时挂单: {inst_id} (ordId={order_id}, state={state})")
+
+    return True, "open orders verified"
+
+
+def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None, pending: List[Dict[str, Any]] = None,
+                              *,
+                              _order_pos_side,
+                              load_open_intents,
+                              load_trackers,
+                              OPEN_INTENT_TTL_MS,
+                              RECONCILE_REASON_SIDE_MISMATCH,
+                              RECONCILE_REASON_INTENT_STALE,
+                              RECONCILE_REASON_ORPHAN,
+                              okx_rest) -> Tuple[bool, set]:
+    """周期开始（新增下单前）对本账户 USDT-SWAP 存量限价挂单执行归属对账。
+
+    - 持仓追踪器归属或未过期的同向本地开仓意图 → 接管保留；
+    - 方向冲突、意图超期（> TTL）或无对应本地意图 → 撤销；
+    - 对账读写异常时返回 `(False, ...)` 并 fail-closed 禁止本周期新增下单。
+    """
+    now_ms = int(now_ms or time.time() * 1000)
+    if pending is None:
+        try:
+            # GET /api/v5/trade/orders-pending（instType=SWAP，冻结周期环境直签）
+            pending = okx_rest.pending_orders()
+        except Exception as exc:
+            print(f"[挂单对账] warn 读取存量挂单失败: {exc} → fail-closed，本周期禁止新增下单")
+            return False, set()
+    if not isinstance(pending, list):
+        print("[挂单对账] warn 存量挂单响应非列表 → fail-closed，本周期禁止新增下单")
+        return False, set()
+    if trackers is None:
+        trackers = load_trackers()
+    # 读不到意图 ⇒ **fail-closed 且不撤任何单**（理由同上）。
+    try:
+        intents = load_open_intents()
+    except Exception as _intents_exc:
+        print(f"[挂单对账] CRITICAL 本地意图不可读（{_intents_exc}）→ fail-closed：本周期"
+              "禁止新增下单，且**不撤销任何挂单**（读不到 ≠ 没有意图）")
+        return False, set()
+    kept: set = set()
+    trace_store = None
+    known_cids: Dict[str, Dict[str, Any]] = {}
+    matched_cids: set = set()
+    try:
+        from astra_backend.trace_store import get_trace_store
+        from astra_backend.editions import active_venue as _active_venue
+        _venue_scope = _active_venue()
+        _env_scope = None
+        try:
+            from scripts.okx_runtime import current_environment as _cur_env
+            _env_scope = str(getattr(_cur_env(), "mode", "") or "") or None
+        except Exception:
+            _env_scope = None
+        trace_store = get_trace_store()
+        for _row in trace_store.list_ambiguous_or_live_intents(venue=_venue_scope, environment=_env_scope):
+            _cid = str(_row.get("client_order_id") or "").strip()
+            if _cid:
+                known_cids[_cid] = _row
+    except Exception:
+        trace_store = None
+        known_cids = {}
+
+    def _cancel_orphan(reason: str) -> bool:
+        try:
+            okx_rest.cancel_order(inst_id, ord_id)
+        except Exception as exc:
+            print(f"[挂单对账] warn 撤销失败 instId={inst_id} ordId={ord_id}: {exc} → fail-closed，本周期禁止新增下单")
+            return False
+        print(f"[挂单对账] 撤销孤儿单 instId={inst_id} ordId={ord_id} side={side} 原因={reason}")
+        return True
+
+    for order in pending:
+        if not isinstance(order, dict):
+            continue
+        inst_id = str(order.get("instId") or "")
+        ord_id = str(order.get("ordId") or "")
+        side = str(order.get("side") or "").lower()
+        state = str(order.get("state", "live")).lower()
+        if state not in {"live", "partially_filled"} or not inst_id:
+            continue
+        pos_side = _order_pos_side(side)
+        tracker_key = f"{inst_id}_{pos_side}"
+        # 1) 持仓追踪器归属：同合约同方向 → 重启后接管保留
+        if tracker_key in (trackers or {}):
+            print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} side={side} 原因=追踪器归属")
+            kept.add(ord_id)
+            continue
+        # 2a) TraceStore 确定性 clOrdId 归属（防超时/重启后误杀活单）
+        order_cid = str(order.get("clOrdId") or order.get("clientOrderId") or "").strip()
+        matched_cid = _match_known_cid(order_cid, known_cids)
+        if matched_cid:
+            t_row = known_cids[matched_cid]
+            t_inst = str(t_row.get("inst_id") or "")
+            t_side = str(t_row.get("side") or "").lower()
+            if (not t_inst or t_inst == inst_id) and (not t_side or t_side == side):
+                print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} clOrdId={matched_cid} 原因=Trace意图归属")
+                kept.add(ord_id)
+                matched_cids.add(matched_cid)
+                if trace_store is not None:
+                    try:
+                        trace_store.update_order_intent_state(
+                            matched_cid, state="live", venue_order_id=ord_id
+                        )
+                    except Exception:
+                        pass
+                continue
+        # 2b) 按同标的最新一条本地开仓意图判定归属
+        _same_inst = [i for i in intents if str(i.get("instId")) == inst_id]
+        intent = max(_same_inst, key=lambda i: int(i.get("ts", 0) or 0), default=None)
+        if intent is not None:
+            if str(intent.get("side", "")).lower() != side:
+                if not _cancel_orphan(RECONCILE_REASON_SIDE_MISMATCH):
+                    return False, kept
+                continue
+            if now_ms - int(intent.get("ts", 0) or 0) > OPEN_INTENT_TTL_MS:
+                if not _cancel_orphan(RECONCILE_REASON_INTENT_STALE):
+                    return False, kept
+                continue
+            print(f"[挂单对账] 接管挂单 instId={inst_id} ordId={ord_id} side={side} 原因=意图归属")
+            kept.add(ord_id)
+            continue
+        # 3) 孤儿单：无任何本地意图可归属
+        if not _cancel_orphan(RECONCILE_REASON_ORPHAN):
+            return False, kept
+
+    if trace_store is not None and known_cids:
+        od_fn = getattr(okx_rest, "order_details", None)
+        for cid, t_row in known_cids.items():
+            if cid in matched_cids or str(t_row.get("state") or "") not in {"submitting", "ambiguous"}:
+                continue
+            t_inst = str(t_row.get("inst_id") or "")
+            if not t_inst:
+                continue
+            if callable(od_fn) and _accepts_kwarg(od_fn, "cl_ord_id"):
+                try:
+                    detail = od_fn(t_inst, "", cl_ord_id=cid)
+                    if isinstance(detail, dict) and (detail.get("ordId") or detail.get("orderId")):
+                        st = str(detail.get("state") or "live").lower()
+                        filled_qty = float(detail.get("accFillSz") or detail.get("filledSize") or 0.0)
+                        norm_state = "filled" if st == "filled" else ("canceled" if st in {"canceled", "cancelled", "rejected"} else "live")
+                        trace_store.update_order_intent_state(
+                            cid,
+                            state=norm_state,
+                            venue_order_id=str(detail.get("ordId") or detail.get("orderId")),
+                            filled_sz=filled_qty,
+                        )
+                        continue
+                except Exception:
+                    pass
+            created_ms = int(t_row.get("created_ms") or 0)
+            if created_ms > 0 and (now_ms - created_ms) > 120_000:
+                try:
+                    trace_store.update_order_intent_state(cid, state="expired")
+                except Exception:
+                    pass
+    return True, kept
+
+
+def cancel_expired_or_drifted_limit_orders(
+    *,
+    all_factors: Optional[List[Dict[str, Any]]],
+    okx_rest,
+    now_ms: Optional[int] = None,
+    ttl_minutes: Optional[float] = None,
+    drift_atr: Optional[float] = None,
+    executed_actions: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """自动撤销超时未成交或现价偏离过远的入场限价挂单，释放槽位与保证金。"""
+    now_ms = int(now_ms or time.time() * 1000)
+    ttl_min = float(LIMIT_ORDER_TTL_MINUTES if ttl_minutes is None else ttl_minutes)
+    drift_mult = float(LIMIT_ORDER_DRIFT_ATR if drift_atr is None else drift_atr)
+    try:
+        pending = okx_rest.pending_orders()
+    except Exception as exc:
+        print(f"[限价单生命周期] 拉取在途挂单失败（跳过本轮清理）: {exc}")
+        return []
+    if not isinstance(pending, list):
+        return []
+
+    factors_by_id = {
+        item.get("instId"): item
+        for item in (all_factors or [])
+        if isinstance(item, dict) and item.get("instId")
+    }
+    cancelled: List[Dict[str, Any]] = []
+    for order in pending:
+        if not isinstance(order, dict):
+            continue
+        inst_id = str(order.get("instId") or "")
+        ord_id = str(order.get("ordId") or "")
+        side = str(order.get("side") or "").lower()
+        state = str(order.get("state", "live")).lower()
+        ord_type = str(order.get("ordType", "limit") or "limit").lower()
+        reduce_only = str(order.get("reduceOnly", "false")).lower() in {"true", "1", "yes"}
+        if not inst_id or not ord_id or reduce_only:
+            continue
+        if state not in {"live", "partially_filled"}:
+            continue
+        if ord_type not in {"", "limit", "post_only"}:
+            continue
+
+        reason = ""
+        try:
+            c_time = int(order.get("cTime") or 0)
+        except (TypeError, ValueError):
+            c_time = 0
+        if c_time > 0 and ttl_min > 0 and (now_ms - c_time) > ttl_min * 60_000.0:
+            age_m = int((now_ms - c_time) / 60_000.0)
+            reason = f"限价挂单超时未成交({age_m}m>{ttl_min:g}m)"
+
+        if not reason and drift_mult > 0:
+            f = factors_by_id.get(inst_id) or {}
+            try:
+                order_px = float(order.get("px") or 0.0)
+                cur_px = float(f.get("price") or 0.0)
+                atr_val = float(f.get("atr") or 0.0)
+            except (TypeError, ValueError):
+                order_px, cur_px, atr_val = 0.0, 0.0, 0.0
+            if order_px > 0 and cur_px > 0 and atr_val > 0 and abs(cur_px - order_px) > drift_mult * atr_val:
+                reason = f"现价偏离挂单超过 {drift_mult:g}x ATR"
+
+        if not reason:
+            continue
+        try:
+            okx_rest.cancel_order(inst_id, ord_id)
+        except Exception as exc:
+            print(f"[限价单生命周期] 撤单失败 instId={inst_id} ordId={ord_id}: {exc}")
+            continue
+        msg = f"[{inst_id}] 自动撤单释放配额 ({reason}, ordId={ord_id})"
+        print(f"[限价单生命周期] {msg}")
+        if isinstance(executed_actions, list):
+            executed_actions.append(msg)
+        # 立即释放该标的对应的风险预算预留，避免等待 2h 对账 TTL
+        try:
+            import sys as _sys
+            _aft_mod = _sys.modules.get("scripts.ai_factor_trader") or _sys.modules.get("ai_factor_trader")
+            _res_mgr_fn = getattr(_aft_mod, "reservation_manager", None) if _aft_mod is not None else None
+            _env_fn = getattr(_aft_mod, "current_environment", None) if _aft_mod is not None else None
+            if callable(_res_mgr_fn) and callable(_env_fn):
+                from astra_backend.risk_reservation import STATE_REJECTED
+                _env_mode = str(getattr(_env_fn(), "mode", "") or "")
+                _mgr = _res_mgr_fn()
+                for _row in (_mgr.list_unreleased(_env_mode) or []):
+                    _iid = str(_row.get("intent_id") or "")
+                    if _iid.startswith(f"{inst_id}:") or _iid == str(ord_id):
+                        _mgr.release(str(_row.get("account_key") or ""), _iid, state=STATE_REJECTED)
+        except Exception:
+            pass
+        cancelled.append({
+            "instId": inst_id,
+            "ordId": ord_id,
+            "side": side,
+            "reason": reason,
+        })
+    return cancelled
+

@@ -1,0 +1,306 @@
+"""Strategy lifecycle, replay isolation and prompt version regressions."""
+from __future__ import annotations
+
+from datetime import date
+import json
+from threading import Event
+from time import monotonic, sleep
+
+import pytest
+from pydantic import ValidationError
+
+from astra_backend import strategy_workbench as workbench
+from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
+from astra_backend.strategy_replay import BAR_MS, FOUR_HOURS_MS, ReplayRequest, _ms, run_strategy_replay
+from astra_backend.strategy_replay_jobs import ReplayBusy, get_replay_job, start_replay_job
+from scripts.factors.strategy_rules import evaluate_rule_pool
+
+
+def test_rules_reject_unknown_indicators_and_both_sides_conflicting():
+    with pytest.raises(ValidationError):
+        workbench.Rules.model_validate({"long": [{"feature": "model_text", "op": ">", "value": 1}]})
+    rules = workbench.Rules.model_validate({
+        "long": [{"feature": "ema21_4h", "op": ">", "value": "ema55_4h"}],
+        "short": [{"feature": "ret_14d_pct", "op": ">", "value": 10}],
+    }).model_dump()
+    packages = [{"instId": "BTC-USDT-SWAP", "price": 105, "features_4h": {
+        "ema21_4h": 100, "ema55_4h": 95, "atr_4h": 2, "ret_14d_pct": 11,
+    }}]
+    signals, candidates, _ = evaluate_rule_pool(packages, rules, min_net_rr=1.6, max_gross_rr=10)
+    assert not candidates
+    assert signals["BTC-USDT-SWAP"]["action"] == "WAIT"
+
+
+def test_activation_is_account_scoped_and_compare_and_swap(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    a = workbench.save_version(workbench.OnlineStrategyDraft(name="V2").model_dump(exclude_none=True))
+    b = workbench.save_version(workbench.OnlineStrategyDraft(name="Hourly V2", cadence_minutes=60).model_dump(exclude_none=True))
+    assert workbench.active_strategy("okx:demo:A") is None
+    workbench.activate("okx:demo:A", a["id"], expected=None)
+    workbench.activate("okx:demo:A", b["id"], expected=a["id"])
+    assert workbench.list_versions("okx:demo:A")["previous_version"] == a["id"]
+    assert workbench.active_strategy("okx:live:A") is None
+    with pytest.raises(workbench.StrategyChanged):
+        workbench.activate("okx:demo:A", None, expected=a["id"])
+    workbench.activate("okx:demo:A", a["id"], expected=b["id"])
+    assert workbench.active_strategy("okx:demo:A") == a
+
+
+def test_workbench_api_rejects_legacy_and_stale_account_and_preserves_the_draft(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from astra_backend.routers.strategy import workbench as api
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(api, "require_admin_header", lambda **_: None)
+    monkeypatch.setattr(api, "require_superadmin", lambda _: {"username": "test"})
+    monkeypatch.setattr(api, "audit_record", lambda *_: None)
+    monkeypatch.setattr(api, "account_key", lambda: "okx:demo:test")
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    monkeypatch.setattr(api, "freeze_draft", lambda draft: draft.model_dump(exclude_none=True))
+    app = FastAPI()
+    app.include_router(api.router)
+    client = TestClient(app)
+    path = "/api/v1/admin/strategy-workbench"
+    for mode in ("quant", "hybrid", "llm"):
+        assert client.post(f"{path}/versions", json={"name": "Retired", "mode": mode}).status_code == 422
+    legacy = workbench.save_version({"name": "Historical", "mode": "llm"})
+    denied = {"version_id": legacy["id"], "expected_version": None, "account_scope": "okx:demo:test"}
+    assert client.post(f"{path}/activation", json=denied).status_code == 400
+    created = client.post(f"{path}/versions", json={"name": "Portfolio"})
+    assert created.status_code == 201
+    version = created.json()
+    assert client.get(path).json()["active_version"] is None
+    body = {"version_id": version["id"], "expected_version": None}
+    assert client.post(f"{path}/activation", json={**body, "account_scope": "okx:live:test"}).status_code == 409
+    assert client.post(f"{path}/activation", json={**body, "account_scope": "okx:demo:test"}).status_code == 200
+    assert client.get(path).json()["active_version"] == version["id"]
+    assert client.post(f"{path}/rollback", json={
+        "target_version_id": legacy["id"], "expected_version": version["id"], "account_scope": "okx:demo:test",
+    }).status_code == 400
+
+
+def test_migration_preserves_version_data_and_excludes_legacy_rollback(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(workbench, "resolve_strategy_model", lambda _: {})
+    account = "okx:demo:test"
+    old = workbench.save_version({
+        "name": "Existing", "mode": "llm", "cadence_minutes": 30, "exit_policy": "chandelier",
+        "model_binding": {"model": "m", "provider_id": "p"}, "prompt_snapshot": {"id": "base"},
+        "prompt_override": "keep thesis", "position_handoff": "adopt_existing",
+        "risk_overrides": {"ASTRA_MIN_RISK_REWARD": 2.0},
+    })
+    state = workbench._read(workbench._path())
+    state["active"][account] = old["id"]
+    workbench._atomic_write_json(workbench._path(), state)
+    with pytest.raises(ValueError, match="Only LLM Portfolio"):
+        workbench.online_strategy(account)
+    with pytest.raises(workbench.StrategyChanged):
+        workbench.migrate_active_llm_strategy(account, expected="stale", actor="ops")
+
+    migrated = workbench.migrate_active_llm_strategy(account, expected=old["id"], actor="ops")
+    assert migrated["mode"] == migrated["schema_version"] == "llm_portfolio_v2"
+    assert migrated["parent_version_id"] == old["id"]
+    for key in ("cadence_minutes", "exit_policy", "model_binding", "prompt_snapshot", "prompt_override", "risk_overrides"):
+        assert migrated[key] == old[key]
+    assert migrated["position_handoff"] == "isolate_legacy"
+    assert workbench.get_version(old["id"]) == old
+    assert workbench.online_strategy(account) == migrated
+    assert workbench.list_versions(account)["rollback_version_ids"] == []
+    assert workbench.migrate_active_llm_strategy(account, expected=migrated["id"], actor="ops") == migrated
+    assert len(workbench.list_versions(account)["activation_history"]) == 1
+
+
+def test_llm_prompt_version_freezes_model_and_prompt(monkeypatch):
+    from astra_backend import llm_manager
+    from scripts import ai_brain_trader, prompt_library
+
+    profile = {"id": "candidate", "trading_system": "original"}
+    monkeypatch.setattr(prompt_library, "active_profile", lambda: dict(profile))
+    monkeypatch.setattr(ai_brain_trader, "read_prompt_override", lambda: "operator instruction")
+    monkeypatch.setattr(llm_manager, "get_active_llm_runtime", lambda: {
+        "model": "example-model", "api_key": "test-secret", "provider_id": "provider",
+        "base_url": "https://example.invalid", "reasoning_effort": "low", "api_format": "openai_chat",
+    })
+    spec = workbench.freeze_draft(workbench.StrategyDraft(name="Candidate", mode="llm", prompt_instruction="wait if unclear"))
+    profile["trading_system"] = "edited"
+    assert spec["cadence_minutes"] == 15
+    assert spec["prompt_snapshot"]["trading_system"] == "original"
+    assert spec["prompt_override"] == "operator instruction\n\nwait if unclear"
+    assert workbench.resolve_strategy_model(spec)["model"] == "example-model"
+    assert "test-secret" not in json.dumps(spec)
+
+
+def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
+    from scripts import instrument_pool
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    symbol = "BTC-USDT-SWAP"
+    monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
+    start, end = _ms(date(2026, 6, 1)), _ms(date(2026, 6, 2))
+    version = workbench.save_version(workbench.freeze_draft(workbench.StrategyDraft.model_validate({
+        "name": "Only breakout", "mode": "quant",
+        "rules": {"long": [{"feature": "close_4h", "op": ">", "value": 110}]},
+    })))
+    warehouse = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
+    higher = [[ts, 100, 101, 99, 100, 20] for ts in range(start - 100 * FOUR_HOURS_MS, end, FOUR_HOURS_MS)]
+    higher[-2] = [end - 2 * FOUR_HOURS_MS, 100, 112, 99, 111, 20]
+    higher[-1] = [end - FOUR_HOURS_MS, 111, 130, 111, 130, 20]
+    fast = []
+    for ts in range(start, end, BAR_MS):
+        price = 100 if ts < end - FOUR_HOURS_MS - BAR_MS else 111 + (ts - (end - FOUR_HOURS_MS - BAR_MS)) / BAR_MS * 2
+        fast.append([ts, price, price + 0.3, price - 0.3, price, 1])
+    warehouse.ingest_candles("okx", symbol, "4h", higher)
+    warehouse.ingest_candles("okx", symbol, "15m", fast)
+    request = ReplayRequest(version_ids=[version["id"]], start="2026-06-01", end="2026-06-02")
+    risk = {"min_rr": 1.6, "max_rr": 10, "max_positions": 3, "max_direction": 2,
+            "margin_ratio": 0.2, "leverage": 3, "risk_usdt": 0}
+    report = run_strategy_replay(request, venue="okx", risk=risk, progress=lambda _: None)
+    arm = report["arms"][0]
+    assert arm["metrics"]["total_trades"] == 1
+    trade = arm["metrics"]["trades"][0]
+    assert trade["entry_price"] == pytest.approx(111 * 1.0002)
+    assert trade["exit_reason"] == "TAKE_PROFIT"
+    assert arm["metrics"]["fees_usdt"] > 0
+
+
+def test_trend_guard_replay_rejects_shock_breakouts(monkeypatch, tmp_path):
+    from scripts import instrument_pool
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    symbol = "BTC-USDT-SWAP"
+    start, end = _ms(date(2025, 10, 10)), _ms(date(2025, 10, 11))
+    warehouse = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
+    monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
+    version_ids = []
+    for name, policy in (("original", "original"), ("guarded", "trend_guard_v1")):
+        spec = workbench.freeze_draft(workbench.StrategyDraft(name=name, mode="quant", entry_policy=policy))
+        version_ids.append(workbench.save_version(spec)["id"])
+    request = ReplayRequest(version_ids=version_ids, start="2025-10-10", end="2025-10-11")
+
+    higher = [[ts, 100, 101, 99, 100, 20] for ts in range(start - 100 * FOUR_HOURS_MS, end, FOUR_HOURS_MS)]
+    higher[-6] = [start, 100, 112, 99, 110, 20]
+    fast = []
+    for ts in range(start, end, BAR_MS):
+        fast.append([ts, 100, 101, 99, 100, 1])
+    fast[15] = [start + FOUR_HOURS_MS - BAR_MS, 100, 112, 99, 110, 1]
+    warehouse.ingest_candles("okx", symbol, "4h", higher)
+    warehouse.ingest_candles("okx", symbol, "15m", fast)
+    risk = {"min_rr": 1.6, "max_rr": 10, "max_positions": 3, "max_direction": 2,
+            "margin_ratio": 0.2, "leverage": 3, "risk_usdt": 0}
+    original, guarded = run_strategy_replay(request, venue="okx", risk=risk, progress=lambda _: None)["arms"]
+    assert original["metrics"]["total_trades"] == 1
+    assert guarded["metrics"]["total_trades"] == 0
+    assert guarded["decisions"]["entry_guard_volatility_shock"] == 1
+
+
+def test_diversified_entries_share_the_budget_and_locked_profit_releases_risk(monkeypatch):
+    from astra_backend.risk_config import suite_values
+    from scripts.trader import entry_execution as entry
+
+    preset = suite_values("diversified")
+    monkeypatch.setenv("ASTRA_MAX_INITIAL_ENTRY_RISK_R", str(preset["ASTRA_MAX_INITIAL_ENTRY_RISK_R"]))
+    monkeypatch.setattr(entry, "MAX_PORTFOLIO_OPEN_RISK_R", 3)
+    monkeypatch.setattr(entry, "RISK_PER_TRADE_EQUITY_RATIO", 0.02)
+    monkeypatch.setattr(entry, "MAX_RISK_PER_TRADE_USDT", 0)
+    monkeypatch.setattr(entry, "_CYCLE_BUDGET", {})
+    monkeypatch.setattr(entry, "ENTRY_OUTCOMES", {})
+    monkeypatch.setattr(entry, "resolve_account_equity_usdt", lambda *_args, **_kwargs: 5000)
+    entry._reset_cycle_budget()
+
+    # Large locked-in gains previously exhausted the risk budget through abs(entry - stop).
+    factors = [
+        {"instId": "BTC-USDT-SWAP", "ctVal": 1, "position": {"pos": 50, "side": "long", "avgPx": 100}},
+        {"instId": "ETH-USDT-SWAP", "ctVal": 1, "position": {"pos": 50, "side": "short", "avgPx": 100}},
+    ]
+    trackers = {"BTC-USDT-SWAP_long": {"trailingStopPx": 120}, "ETH-USDT-SWAP_short": {"trailingStopPx": 80}}
+
+    def check(inst_id):
+        return entry._apply_phase2b_entry_risk_controls(
+            is_long=True, f={"instId": inst_id, "trend_4h_bullish": True}, ai_conf=90,
+            limit_px=100, sl_px=98, actual_sz=50, ai_margin=600, ai_lever=5,
+            ct_val=1, step_sz=0.1, min_sz=0.1, usdt_available=5000, asset_margin_cap=1000,
+            all_factors=factors, trackers=trackers,
+        )
+
+    for index in range(preset["ASTRA_MAX_SAME_DIRECTION_POSITIONS"]):
+        inst_id = f"COIN{index}-USDT-SWAP"
+        ok, size, _, reason = check(inst_id)
+        assert ok, reason
+        assert size == pytest.approx(25)
+        entry._record_submission(inst_id, True, index, {})
+
+    assert entry._CYCLE_BUDGET["open_risk_r"] == pytest.approx(3)
+    assert not check("NEXT-USDT-SWAP")[0]
+    entry._reset_cycle_budget({"PREVIOUS-ORDER-USDT-SWAP"})
+    assert check("NEXT-USDT-SWAP")[0]
+    entry._record_submission("UNKNOWN-SIZE-ORDER-USDT-SWAP", True, "order-7", {})
+    assert entry._CYCLE_BUDGET["pending_inst_ids"] == {
+        "PREVIOUS-ORDER-USDT-SWAP", "UNKNOWN-SIZE-ORDER-USDT-SWAP",
+    }
+
+
+def test_replay_diversified_fits_six_same_side_entries_in_three_r(monkeypatch, tmp_path):
+    from astra_backend import strategy_replay
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    version = {"id": "test", "name": "Portfolio breadth", "mode": "quant", "cadence_minutes": 240,
+               "exit_policy": "managed"}
+    monkeypatch.setattr(strategy_replay, "get_version", lambda _: version)
+    start = _ms(date(2026, 6, 1))
+    symbols = [f"COIN{i}-USDT-SWAP" for i in range(8)]
+    fast = [
+        [start + i * BAR_MS, 100, 101 if i < 16 else 105, 99, 100, 20]
+        for i in range(32)
+    ]
+    minutes = {symbol: fast for symbol in symbols}
+    four_hours = {symbol: ([], []) for symbol in symbols}
+    monkeypatch.setattr(strategy_replay, "_series", lambda *_: (minutes, four_hours, None, {}))
+    monkeypatch.setattr(strategy_replay, "compute_4h_features", lambda *_args, **_kwargs: {})
+
+    def signals(packages, *_args, **_kwargs):
+        return {}, [
+            {"instId": p["instId"], "action": "BUY_LONG", "confidence": 90,
+             "entry_price": 100, "stop_loss_price": 98, "take_profit_price": 104}
+            for p in packages
+        ], None
+
+    monkeypatch.setattr(strategy_replay, "evaluate_rule_pool", signals)
+    request = ReplayRequest(version_ids=["test"], start="2026-06-01", end="2026-06-02",
+                            initial_equity=5000, risk_ratio=0.02)
+    risk = {"min_rr": 1.6, "max_rr": 2.8, "max_positions": 0, "margin_ratio": 0.2,
+            "leverage": 5, "risk_usdt": 0, "max_portfolio_open_r": 3}
+    for same_side, entry_r, expected in [(4, 1, 3), (6, 0.5, 6)]:
+        report = run_strategy_replay(request, venue="okx", progress=lambda _: None,
+                                     risk={**risk, "max_direction": same_side, "max_initial_entry_r": entry_r})
+        assert report["arms"][0]["metrics"]["total_trades"] == expected
+
+
+def test_persistent_replay_job_does_not_duplicate_a_running_worker(monkeypatch, tmp_path):
+    from astra_backend import strategy_replay_jobs
+
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    ready, finish = Event(), Event()
+
+    def worker(_request, **kwargs):
+        kwargs["progress"](24)
+        ready.set()
+        assert finish.wait(5)
+        return {"arms": []}
+
+    monkeypatch.setattr(strategy_replay_jobs, "run_strategy_replay", worker)
+    version = workbench.save_version(workbench.freeze_draft(workbench.StrategyDraft(name="S4/S5", mode="quant")))
+    request = ReplayRequest(version_ids=[version["id"]], start="2026-06-01", end="2026-06-02")
+    job = start_replay_job(request)
+    try:
+        assert ready.wait(5)
+        assert get_replay_job(job["id"])["steps"] == 24
+        with pytest.raises(ReplayBusy):
+            start_replay_job(request)
+    finally:
+        finish.set()
+    deadline = monotonic() + 5
+    while monotonic() < deadline and get_replay_job(job["id"])["status"] == "running":
+        sleep(0.01)
+    assert get_replay_job(job["id"])["report"] == {"arms": []}

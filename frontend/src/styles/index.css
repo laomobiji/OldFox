@@ -1,0 +1,43 @@
+/* 样式入口：components/compat 必须在 utilities 之前入层，避免覆盖响应式工具类 */
+@import 'tailwindcss';
+@import './tokens.css';
+@import './base.css' layer(base);
+@import './components.css' layer(components);
+@import './admin-workbench.css' layer(components);
+@import './compat.css' layer(components);
+
+/* 圆角工具类对齐设计令牌刻度 */
+@theme {
+  --radius-xs: 4px;   /* 微件：徽章 / 芯片 / logo 方块 / 滚动条 */
+  --radius-sm: 4px;
+  --radius-md: 6px;   /* 控件：按钮 / 输入框 */
+  --radius-lg: 8px;   /* 面板 / 卡片 */
+  --radius-xl: 10px;  /* 浮层 */
+  --radius-2xl: 8px;  /* 面板 */
+  --radius-3xl: 10px;
+  --radius-full: 100px;
+}
+
+/* 扩展字号工具类，运行时取值来自 tokens.css */
+@theme inline {
+  --text-4xs: var(--text-4xs);
+  --text-4xs--line-height: 1.45;
+  --text-3xs: var(--text-3xs);
+  --text-3xs--line-height: 1.45;
+  --text-2xs: var(--text-2xs);
+  --text-2xs--line-height: 1.45;
+  --text-md: var(--text-md);
+  --text-md--line-height: 1.5;
+  --text-5xl: var(--text-5xl);
+  --text-5xl--line-height: 1.1;
+  --text-6xl: var(--text-6xl);
+  --text-6xl--line-height: 1.05;
+  --text-7xl: var(--text-7xl);
+  --text-7xl--line-height: 1.02;
+}
+
+/* 扩展行高工具类，运行时取值来自 tokens.css */
+@theme inline {
+  --leading-body: var(--leading-body);
+  --leading-dense: var(--leading-dense);
+}

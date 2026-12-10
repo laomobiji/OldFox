@@ -1,0 +1,165 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend tests (Python 3.14)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ASTRA_TESTING: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Extraction baseline tests run `git show <historical commit>`.
+          # A shallow checkout hides those ancestors and fails the suite.
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      # The full backend suite includes cross-stack checks that spawn `node`
+      # (`tests/ui/test_frontend_*`, `tests/extraction/test_frontend_*`).
+      # Pin Node 26 and install frontend deps so those checks run instead of
+      # silently skipping; the frontend job still owns the complete frontend suite.
+      - name: Set up Node.js 26 for frontend behaviour checks
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Install frontend dependencies for cross-stack checks
+        working-directory: frontend
+        run: npm ci
+
+      - name: Full backend test suite
+        working-directory: backend
+        run: |
+          pytest -n auto -q \
+            tests/venues \
+            tests/audit/test_edition_isolation.py \
+            tests/audit/test_deployment_scripts_are_sound.py \
+            tests/core/test_app.py \
+            tests/core/test_control_plane_router.py \
+            tests/core/test_dependency_manifest_unchanged.py \
+            tests/core/test_docs_images_route.py \
+            tests/core/test_public_ledger_api.py \
+            tests/core/test_router_auth.py \
+            tests/core/test_router_gateway.py \
+            tests/core/test_router_gateway_backups.py \
+            tests/core/test_router_gateway_backups_tails.py \
+            tests/core/test_router_gateway_channels_tails.py \
+            tests/core/test_router_llm.py \
+            tests/core/test_security_v66.py \
+            tests/core/test_strategy_plaza_api.py \
+            tests/backtest \
+            tests/risk \
+            tests/ops/test_agent_console.py \
+            tests/ops/test_backup_methods.py \
+            tests/ops/test_custom_system_api.py \
+            tests/ops/test_control_plane_v2_api.py \
+            tests/llm/test_llm_model_health.py \
+            tests/llm/test_llm_multi_provider.py \
+            tests/llm/test_llm_resilience.py \
+            tests/llm/test_prompt_base_registration.py \
+            tests/llm/test_prompt_import_export.py
+
+  frontend:
+    name: Frontend (Node 26)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
+
+  lint:
+    name: Ruff lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install lint dependencies
+        run: pip install -r backend/requirements-dev.txt
+
+      - name: Ruff
+        run: ruff check backend
+
+  docker-build:
+    name: Docker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: false
+          tags: astra-quant:ci
+          build-args: ASTRA_BUILD_REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
