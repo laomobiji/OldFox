@@ -4,6 +4,7 @@ import { zhNav } from './nav';
 import { zhDash } from './dash';
 import { zhAdmin } from './admin';
 import { zhDocs } from './docs';
+import { zhUser } from './user';
 
 export const zhCN = {
   ...zhCommon,
@@ -12,4 +13,5 @@ export const zhCN = {
   dash: zhDash,
   admin: zhAdmin,
   docs: zhDocs,
+  user: zhUser,
 };

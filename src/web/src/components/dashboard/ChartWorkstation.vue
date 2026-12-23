@@ -41,6 +41,14 @@ import CryptoLogo from './CryptoLogo.vue'
 // ==========================================
 // 0. 注册原生 VWAP 指标与价格线渲染优化
 // ==========================================
+/** 将 #RRGGBB 转为带透明度的 rgba，供价格线柔光描边使用 */
+function withAlpha(hex: string, alpha: number): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex)
+  if (!m) return hex
+  const n = parseInt(m[1], 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
+}
+
 registerOverlay({
   name: 'priceLine',
   totalStep: 2,
@@ -117,20 +125,38 @@ registerOverlay({
     const lineCoordinates = [{ x: 0, y }, { x: bounding.width, y }]
 
     // 胶囊标牌横向定位：
-    // 移动端窄屏 (< 560px)：所有标牌统一贴靠右侧坐标轴前沿 (width - 8px)，
-    // 依靠 textBaseline (入场/止盈贴线上方，止损贴线下方) 垂直错开，
-    // 绝不居中推挤到左侧干扰 OHLCV 与指标参数，彻底杜绝与左上角参数产生重叠混淆。
+    // 右缘统一内缩 20px 留出与右侧坐标轴的呼吸间距，避免标牌压住 Y 轴刻度；
+    // 窄屏 (< 560px) 按类型做阶梯错位（入场/TP2 靠右，止盈次之，止损最左），
+    // 仍保持全部落在右侧区域，绝不干扰左上角 OHLCV 与指标参数。
     // PC 宽屏 (>= 560px)：入场线向左内移 (width - 150px)，形成阶梯错位。
-    let badgeX = Math.max(10, bounding.width - 8)
+    const rightEdge = Math.max(10, bounding.width - 20)
+    let badgeX = rightEdge
     if (bounding.width >= 560) {
       if (isEntry) {
         badgeX = Math.max(260, bounding.width - 150)
       } else if (isTp2) {
         badgeX = Math.max(200, bounding.width - 105)
       }
+    } else if (isTp && !isTp2) {
+      badgeX = Math.max(10, bounding.width - 116)
+    } else if (isSl) {
+      badgeX = Math.max(10, bounding.width - 68)
     }
 
     return [
+      {
+        // 底层柔光描边：为主价格线叠加一层低透明度宽线，提升暗色/亮色下的可读性与质感
+        type: 'line',
+        ignoreEvent: true,
+        attrs: {
+          coordinates: lineCoordinates,
+        },
+        styles: {
+          style: 'solid',
+          size: 5,
+          color: withAlpha(strokeColor, 0.16),
+        },
+      },
       {
         type: 'line',
         attrs: {

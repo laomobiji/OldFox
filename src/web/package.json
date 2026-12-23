@@ -5,6 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:website": "vite --config vite.website.config.ts",
+    "build:website": "vue-tsc --noEmit -p tsconfig.website.json && vite build --config vite.website.config.ts",
+    "preview:website": "vite preview --config vite.website.config.ts",
+    "typecheck:website": "vue-tsc --noEmit -p tsconfig.website.json",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --build --force",

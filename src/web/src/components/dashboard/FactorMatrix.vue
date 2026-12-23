@@ -154,6 +154,17 @@ const processedRows = computed(() => {
 
   return list;
 });
+
+// 移动端默认折叠为前 8 行，减少长列表对页面的挤占；输入搜索或切换过滤时自动全量展示
+const MOBILE_PAGE_SIZE = 8;
+const showAllMobile = ref(false);
+const isFiltering = computed(() => searchQuery.value.trim() !== '' || filterMode.value !== 'all');
+const mobileRows = computed(() =>
+  showAllMobile.value || isFiltering.value
+    ? processedRows.value
+    : processedRows.value.slice(0, MOBILE_PAGE_SIZE),
+);
+const hasMoreMobile = computed(() => processedRows.value.length > MOBILE_PAGE_SIZE);
 </script>
 
 <template>
@@ -380,46 +391,58 @@ const processedRows = computed(() => {
         </table>
       </div>
 
-      <!-- 移动端平铺列表（轻分割，去嵌套圆角盒） -->
-      <div class="grid grid-cols-1 divide-y divide-[var(--line-3)] lg:hidden">
+      <!-- 移动端紧凑列表（双行布局，默认展示前 8 行，可一键展开全部） -->
+      <div id="factor-matrix-mobile-list" class="grid grid-cols-1 divide-y divide-[var(--line-3)] lg:hidden">
         <div
-          v-for="f in processedRows"
+          v-for="f in mobileRows"
           :key="f.instId"
-          class="clickable flex flex-col gap-1.5 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-2)]/60"
+          class="clickable flex items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-[var(--surface-2)]/60"
           role="button"
           tabindex="0"
           @click="openDetail(f)"
           @keydown.enter="openDetail(f)"
           @keydown.space.prevent="openDetail(f)"
         >
-          <div class="flex items-center justify-between gap-2">
-            <span class="flex items-center gap-2 text-xs font-bold text-[var(--ink-strong)]">
-              <CryptoLogo :symbol="f.name" :size="16" />{{ f.name }}
-            </span>
-            <div class="flex items-center gap-1">
+          <CryptoLogo :symbol="f.name" :size="20" />
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono text-xs font-bold text-[var(--ink-strong)]">{{ f.name }}</span>
               <span
-                class="rounded px-1.5 py-0.5 text-3xs font-semibold uppercase"
+                class="rounded px-1 py-0.5 text-3xs font-semibold uppercase"
                 :class="actionMeta(actionOf(f)).cls"
               >
                 {{ actionMeta(actionOf(f)).label }}
               </span>
-              <button type="button"
-                class="btn btn-quiet btn-icon h-6 w-6 cursor-pointer"
-                :title="t('dash.matrix.chartBtn')"
-                @click="onQuickChart($event, f.instId)"
-              >
-                <Crosshair class="h-3 w-3 text-[var(--accent)]" />
-              </button>
+            </div>
+            <div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-3xs text-[var(--ink-3)]">
+              <span class="num">MACD {{ macdPct(f.momentum?.macd_hist_pct_1h) }}</span>
+              <span aria-hidden="true">·</span>
+              <span class="num">a {{ macdPct(f.momentum?.macd_accel_pct_1h) }}</span>
+              <span aria-hidden="true">·</span>
+              <span class="num">ADX {{ fmtNum(f.adx_1h, 1) }}</span>
             </div>
           </div>
-          <div class="flex items-baseline justify-between text-xs">
-            <span class="num font-mono font-semibold">{{ fmtPrice(f.price) }}</span>
-            <span class="num font-mono" :class="dirClass(f.chg24h)">{{ arrow(f.chg24h) }} {{ fmtPct(f.chg24h, 2, false) }}</span>
+          <div class="shrink-0 text-right">
+            <div class="num font-mono text-xs font-semibold text-[var(--ink-strong)]">{{ fmtPrice(f.price) }}</div>
+            <div class="num font-mono text-3xs" :class="dirClass(f.chg24h)">{{ arrow(f.chg24h) }} {{ fmtPct(f.chg24h, 2, false) }}</div>
           </div>
-          <div class="flex justify-between text-3xs text-[var(--ink-3)] font-mono">
-            <span>MACD {{ macdPct(f.momentum?.macd_hist_pct_1h) }} · a {{ macdPct(f.momentum?.macd_accel_pct_1h) }}</span>
-            <span>ADX {{ fmtNum(f.adx_1h, 1) }}</span>
-          </div>
+          <button type="button"
+            class="btn btn-quiet btn-icon h-7 w-7 shrink-0 cursor-pointer"
+            :title="t('dash.matrix.chartBtn')"
+            @click="onQuickChart($event, f.instId)"
+          >
+            <Crosshair class="h-3 w-3 text-[var(--accent)]" />
+          </button>
+        </div>
+        <div v-if="hasMoreMobile && !isFiltering" class="p-2">
+          <button type="button"
+            class="btn btn-quiet h-8 w-full text-3xs font-medium cursor-pointer"
+            :aria-expanded="showAllMobile"
+            aria-controls="factor-matrix-mobile-list"
+            @click="showAllMobile = !showAllMobile"
+          >
+            {{ showAllMobile ? t('dash.matrix.showLess') : t('dash.matrix.showAll', undefined, { n: processedRows.length }) }}
+          </button>
         </div>
       </div>
       </template>

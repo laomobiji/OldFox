@@ -295,7 +295,7 @@ onMounted(loadSubAccounts);
       <p class="text-3xs text-[var(--ink-3)] mb-2">{{ t('admin.account.sub.desc') }}</p>
       <div class="flex items-center gap-2 mb-3">
         <label class="text-3xs text-[var(--ink-3)]" for="account-switch">{{ t('admin.account.sub.switch') }}</label>
-        <select id="account-switch" v-model="selectedId" class="input" @change="switchAccount">
+        <select id="account-switch" v-model="selectedId" class="input" :aria-label="t('admin.account.sub.switch')" @change="switchAccount">
           <option value="">{{ t('admin.account.sub.primary') }}</option>
           <option v-for="a in subAccounts" :key="a.id" :value="a.id">{{ a.name }} · {{ a.id }}</option>
         </select>
@@ -318,7 +318,7 @@ onMounted(loadSubAccounts);
             <tr v-for="a in subAccounts" :key="a.id">
               <td class="font-semibold">{{ a.name }}<span class="ml-1.5 font-mono text-3xs text-[var(--ink-3)]">{{ a.id }}</span></td>
               <td class="font-mono uppercase">{{ a.venue }}</td>
-              <td><span class="tag">{{ a.environment === 'live' ? t('admin.account.sub.live') : t('admin.account.sub.demo') }}</span></td>
+              <td><span class="badge">{{ a.environment === 'live' ? t('admin.account.sub.live') : t('admin.account.sub.demo') }}</span></td>
               <td>
                 <button type="button" class="link" @click="toggleSubAccount(a)">
                   <span :class="a.enabled ? 'up' : 'text-[var(--ink-3)]'">{{ a.enabled ? t('admin.account.sub.running') : t('admin.account.sub.paused') }}</span>
@@ -340,19 +340,19 @@ onMounted(loadSubAccounts);
             <input v-model="form.name" class="input w-full mt-0.5" type="text" />
           </label>
           <label class="text-3xs text-[var(--ink-3)]">{{ t('admin.account.sub.venue') }}
-            <select v-model="form.venue" class="input w-full mt-0.5">
+            <select v-model="form.venue" class="input w-full mt-0.5" :aria-label="t('admin.account.sub.venue')">
               <option value="okx">OKX</option>
               <option value="gate">Gate</option>
             </select>
           </label>
           <label class="text-3xs text-[var(--ink-3)]">{{ t('admin.account.sub.env') }}
-            <select v-model="form.environment" class="input w-full mt-0.5">
+            <select v-model="form.environment" class="input w-full mt-0.5" :aria-label="t('admin.account.sub.env')">
               <option value="demo">{{ t('admin.account.sub.demo') }}</option>
               <option value="live">{{ t('admin.account.sub.live') }}</option>
             </select>
           </label>
           <label class="text-3xs text-[var(--ink-3)]">{{ t('admin.account.sub.status') }}
-            <select v-model="form.enabled" class="input w-full mt-0.5">
+            <select v-model="form.enabled" class="input w-full mt-0.5" :aria-label="t('admin.account.sub.status')">
               <option :value="true">{{ t('admin.account.sub.running') }}</option>
               <option :value="false">{{ t('admin.account.sub.paused') }}</option>
             </select>

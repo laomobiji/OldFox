@@ -185,9 +185,9 @@ function go(path: string) {
             <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
           </a>
 
-          <RouterLink to="/user" class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]" aria-label="用户账户">
+          <RouterLink to="/user" class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]" :aria-label="t('nav.actions.userAccount')">
             <UserRound class="h-4 w-4" aria-hidden="true" />
-            <span class="hidden sm:inline">用户账户</span>
+            <span class="hidden sm:inline">{{ t('nav.actions.userAccount') }}</span>
           </RouterLink>
 
           <!-- 偏好设置 -->

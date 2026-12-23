@@ -124,8 +124,8 @@
   --ds-color-bg-surface-3: #222226;
   --ds-color-bg-surface-4: #27272a;
   --ds-color-bg-surface-5: #3f3f46;
-  --ds-color-bg-overlay: rgba(10, 10, 11, 0.88);
-  --ds-color-bg-header-scrolled: rgba(10, 10, 11, 0.5);
+  --ds-color-bg-overlay: rgba(10, 10, 11, 0.94);
+  --ds-color-bg-header-scrolled: rgba(10, 10, 11, 0.86);
   --ds-color-border-header-scrolled: rgba(255, 255, 255, 0.07);
   --ds-color-bg-surface-raised: #18181b;
   --ds-color-bg-hover: rgba(255, 255, 255, 0.04);
@@ -143,6 +143,8 @@
   --ds-color-border-input-focus: #ff5e2b;
 
   --ds-color-scrollbar: rgba(255, 255, 255, 0.15);
+  --ds-skeleton-base: #18181b;
+  --ds-skeleton-shine: #27272a;
 
   --ds-btn-primary-bg: #ff5e2b;
   --ds-btn-primary-text: #ffffff;
@@ -182,7 +184,7 @@
   --ds-color-bg-surface-4: #e4e4e7;
   --ds-color-bg-surface-5: #d4d4d8;
   --ds-color-bg-overlay: rgba(255, 255, 255, 0.94);
-  --ds-color-bg-header-scrolled: rgba(255, 255, 255, 0.72);
+  --ds-color-bg-header-scrolled: rgba(255, 255, 255, 0.92);
   --ds-color-border-header-scrolled: rgba(9, 9, 11, 0.06);
   --ds-color-bg-surface-raised: #ffffff;
   --ds-color-bg-hover: rgba(9, 9, 11, 0.04);
@@ -201,6 +203,8 @@
   --ds-color-border-input-focus: #e04819;
 
   --ds-color-scrollbar: rgba(9, 9, 11, 0.18);
+  --ds-skeleton-base: #f4f4f5;
+  --ds-skeleton-shine: #ffffff;
 
   --ds-btn-primary-bg: #e04819;
   --ds-btn-primary-text: #ffffff;

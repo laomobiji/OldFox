@@ -16,6 +16,7 @@ export const enNav = {
     backToScreen: 'Dashboard',
     logout: 'Sign out',
     promptPeek: 'Live prompt',
+    userAccount: 'User account',
   },
   groups: {
     command: 'Strategy Control',

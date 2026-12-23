@@ -44,7 +44,12 @@ async function retry() {
       <span>{{ t('dash.shell.gateLoading') }}</span>
     </p>
     <div class="dg-skel">
-      <div v-for="i in 4" :key="i" class="skeleton dg-skel-card" />
+      <div class="skeleton dg-skel-kpis" />
+      <div class="skeleton dg-skel-chart" />
+      <div class="dg-skel-grid">
+        <div class="skeleton dg-skel-card" />
+        <div class="skeleton dg-skel-card" />
+      </div>
     </div>
   </div>
 
@@ -100,17 +105,35 @@ async function retry() {
   color: var(--ink-2);
 }
 .dg-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dg-skel-kpis {
+  height: 72px;
+  border-radius: var(--r-card);
+}
+.dg-skel-chart {
+  height: 260px;
+  border-radius: var(--r-card);
+}
+@media (min-width: 900px) {
+  .dg-skel-chart {
+    height: 340px;
+  }
+}
+.dg-skel-grid {
   display: grid;
   grid-template-columns: 1fr;
   gap: 12px;
 }
 @media (min-width: 900px) {
-  .dg-skel {
+  .dg-skel-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 .dg-skel-card {
-  height: 132px;
+  height: 108px;
   border-radius: var(--r-card);
 }
 

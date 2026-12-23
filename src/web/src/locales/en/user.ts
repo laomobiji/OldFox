@@ -1,0 +1,73 @@
+/** User account center and user sign-in / sign-up copy (English) */
+export const enUser = {
+  auth: {
+    titleLogin: 'User sign-in',
+    titleRegister: 'Create user account',
+    subtitle: 'This is a separate user account. It never signs in to or changes the admin session.',
+    username: 'Username',
+    email: 'Email (optional)',
+    password: 'Password',
+    busy: 'Working…',
+    submitLogin: 'Sign in',
+    submitRegister: 'Sign up',
+    haveAccount: 'Already have an account?',
+    noAccount: 'No account yet?',
+    toLogin: 'Sign in',
+    createAccount: 'Create account',
+  },
+  center: {
+    title: 'Account center',
+    logout: 'Sign out of user account',
+
+    riskTitle: 'Risk disclosure acknowledgement',
+    riskBody:
+      'Trading involves the risk of loss. API keys are only used to connect your account and cannot raise its privileges; always disable withdrawal permission and grant the minimum access needed.',
+    riskAck: 'I have read and acknowledge',
+
+    bindTitle: 'Connect a trading account',
+    bindHint: 'Never grant withdrawal permission to an API key.',
+    accountName: 'Account name',
+    accountNamePlaceholder: 'Account name',
+    venue: 'Exchange',
+    mode: 'Trading environment',
+    modeDemo: 'Demo',
+    modeLive: 'Live',
+    apiKey: 'API Key',
+    apiSecret: 'API Secret',
+    passphrase: 'Passphrase (if the exchange requires one)',
+    bindSubmit: 'Connect account',
+
+    accountsTitle: 'Trading accounts',
+    loading: 'Loading…',
+    enabled: 'Enabled',
+    disabled: 'Disabled',
+    disable: 'Disable',
+    enable: 'Enable',
+    testConnection: 'Test connection',
+    snapshot: 'Account snapshot',
+    remove: 'Remove',
+    keyWarning: 'API keys cannot raise privileges; confirm withdrawal permission is disabled.',
+    noAccounts: 'No trading account connected yet',
+
+    securityTitle: 'Security',
+    currentPassword: 'Current password',
+    newPassword: 'New password (at least 8 characters)',
+    changePassword: 'Change password and sign in again',
+
+    noticesTitle: 'Notifications',
+    markAllRead: 'Mark all as read',
+    noticeFallback: 'Notification',
+    markRead: 'Mark as read',
+    noNotices: 'No notifications',
+
+    sessionsTitle: 'Device sessions',
+    revoke: 'Revoke session',
+    noSessions: 'No other device sessions',
+
+    msgNeedRisk: 'Please read and acknowledge the trading risk disclosure first.',
+    msgAccountBound: 'Trading account connected',
+    msgPasswordChanged: 'Password changed. Please sign in again with the new password.',
+    confirmRemove: 'Remove this trading account?',
+    confirmRevoke: 'Revoke this device session?',
+  },
+};

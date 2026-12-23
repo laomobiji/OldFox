@@ -1,0 +1,73 @@
+/** 用户账户中心与用户登录/注册页文案（中文） */
+export const zhUser = {
+  auth: {
+    titleLogin: '用户登录',
+    titleRegister: '创建用户账户',
+    subtitle: '这是独立的用户账户，不会登录或修改管理员会话。',
+    username: '用户名',
+    email: '邮箱（选填）',
+    password: '密码',
+    busy: '请稍候…',
+    submitLogin: '登录',
+    submitRegister: '注册',
+    haveAccount: '已有账户？',
+    noAccount: '还没有账户？',
+    toLogin: '去登录',
+    createAccount: '创建账户',
+  },
+  center: {
+    title: '个人账户中心',
+    logout: '退出用户账户',
+
+    riskTitle: '风险披露确认',
+    riskBody:
+      '交易存在损失风险。API 密钥仅用于账户连接，不能提升账户权限；请务必禁止提现权限，并使用最小必要权限。',
+    riskAck: '我已阅读并确认',
+
+    bindTitle: '绑定交易账户',
+    bindHint: '请勿授予 API 密钥提现权限。',
+    accountName: '账户名称',
+    accountNamePlaceholder: '账户名称',
+    venue: '交易所',
+    mode: '交易环境',
+    modeDemo: '模拟盘',
+    modeLive: '实盘',
+    apiKey: 'API Key',
+    apiSecret: 'API Secret',
+    passphrase: 'Passphrase（如交易所要求）',
+    bindSubmit: '绑定账户',
+
+    accountsTitle: '交易账户',
+    loading: '正在加载…',
+    enabled: '已启用',
+    disabled: '已停用',
+    disable: '停用',
+    enable: '启用',
+    testConnection: '连接测试',
+    snapshot: '账户快照',
+    remove: '删除',
+    keyWarning: 'API 密钥不会提权；请确认密钥禁止提现。',
+    noAccounts: '尚未绑定交易账户',
+
+    securityTitle: '安全设置',
+    currentPassword: '当前密码',
+    newPassword: '新密码（至少 8 位）',
+    changePassword: '修改密码并重新登录',
+
+    noticesTitle: '通知',
+    markAllRead: '全部标为已读',
+    noticeFallback: '通知',
+    markRead: '标为已读',
+    noNotices: '暂无通知',
+
+    sessionsTitle: '设备会话',
+    revoke: '撤销会话',
+    noSessions: '暂无其他设备会话',
+
+    msgNeedRisk: '请先阅读并确认交易风险提示。',
+    msgAccountBound: '交易账户已绑定',
+    msgPasswordChanged: '密码已修改，请使用新密码重新登录。',
+    confirmRemove: '确定删除此交易账户？',
+    confirmRevoke: '确定撤销此设备会话？',
+  },
+};

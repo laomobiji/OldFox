@@ -233,6 +233,8 @@ export const enMatrix = {
   focusEnter: 'Fullscreen',
   focusExit: 'Exit',
   searchPlaceholder: 'Search symbol (BTC/ETH)...',
+  showAll: 'Show all {n} symbols',
+  showLess: 'Collapse list',
   councilRail: {
     title: 'Latest AI Decision',
     empty: 'Waiting for next AI decision',

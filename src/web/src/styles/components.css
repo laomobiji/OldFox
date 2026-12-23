@@ -13,6 +13,12 @@
 .card:hover {
   border-color: var(--ds-color-border-hover);
 }
+.dsh-card {
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+.dsh-card:hover {
+  border-color: var(--ds-color-border-hover);
+}
 .card,
 .dsh-card {
   display: flex;
@@ -652,11 +658,11 @@ textarea.input {
 /* 骨架屏：低对比柔和 shimmer，非高亮扫光 */
 .skeleton {
   border-radius: var(--r-xs);
-  background-color: var(--ds-color-bg-surface-1);
+  background-color: var(--ds-skeleton-base);
   background-image: linear-gradient(
     90deg,
     transparent 0%,
-    var(--ds-color-bg-surface-2) 50%,
+    var(--ds-skeleton-shine) 50%,
     transparent 100%
   );
   background-size: 200% 100%;
@@ -1066,6 +1072,15 @@ textarea.input {
 .aq-topbar.is-scrolled {
   background-color: var(--surface-header-scrolled);
   border-bottom-color: var(--line-header-scrolled);
-  backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
   -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+  backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+}
+
+/* 移动端底栏：高不透明度磨砂底，避免滚动内容从标签栏透出 */
+.mobile-tabbar {
+  background-color: var(--surface-header);
+  border-color: var(--line-1);
+  -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+  backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+  padding-bottom: env(safe-area-inset-bottom);
 }

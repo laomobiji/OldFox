@@ -244,6 +244,8 @@ export const zhMatrix = {
   focusEnter: '全屏模式',
   focusExit: '退出全屏',
   searchPlaceholder: '搜索标的 (BTC/ETH)...',
+  showAll: '展开全部 {n} 个标的',
+  showLess: '收起列表',
   councilRail: {
     title: 'AI 最新决策',
     empty: '等待新一轮 AI 决策',

@@ -17,6 +17,7 @@ export const zhNav = {
     backToScreen: '返回大屏',
     logout: '退出登录',
     promptPeek: '当前提示词',
+    userAccount: '用户账户',
   },
   groups: {
     command: '策略控制',

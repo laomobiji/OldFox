@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /** KPI 指标单元（左内边距 px-4 对齐卡片头与 .fact 的 16px 左轨） */
-import { ref, useId } from 'vue';
+import { onBeforeUnmount, ref, useId, watch } from 'vue';
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     label: string;
     value: string;
@@ -17,6 +17,25 @@ withDefaults(
 
 const showHint = ref(false);
 const hintId = useId();
+
+// 数值变化时触发一次轻量的「呼吸闪动」，让实时行情刷新更有生命感
+const valuePulse = ref(false);
+let pulseTimer: ReturnType<typeof setTimeout> | null = null;
+watch(
+  () => props.value,
+  (next, prev) => {
+    if (prev === undefined || next === prev) return;
+    valuePulse.value = false;
+    if (pulseTimer) clearTimeout(pulseTimer);
+    requestAnimationFrame(() => {
+      valuePulse.value = true;
+      pulseTimer = setTimeout(() => { valuePulse.value = false; }, 520);
+    });
+  },
+);
+onBeforeUnmount(() => {
+  if (pulseTimer) clearTimeout(pulseTimer);
+});
 
 const toneVar = {
   up: 'var(--up)',
@@ -51,7 +70,7 @@ const toneVar = {
     <div class="flex min-w-0 flex-wrap items-baseline gap-2" :class="bare ? '' : 'justify-between'">
       <span
         class="num font-mono truncate leading-none tracking-tight text-[var(--ink-strong)]"
-        :class="hero ? 'text-3xl sm:text-4xl font-bold' : 'text-lg sm:text-xl font-semibold'"
+        :class="[hero ? 'text-3xl sm:text-4xl font-bold' : 'text-lg sm:text-xl font-semibold', { 'stat-pulse': valuePulse }]"
       >{{ value }}</span>
       <div class="flex items-center gap-1.5 shrink-0">
         <span v-if="delta" class="num font-mono text-3xs font-semibold" :style="{ color: toneVar[deltaTone] }">{{ delta }}</span>
@@ -93,5 +112,19 @@ const toneVar = {
   background: var(--surface-3);
   color: var(--ink-1);
   border-color: var(--line-2);
+}
+/* 数值刷新：轻微上浮 + 淡入，避免跳变突兀 */
+.stat-pulse {
+  animation: stat-pulse var(--dur-slow) var(--ease-out);
+}
+@keyframes stat-pulse {
+  0% {
+    opacity: 0.55;
+    transform: translateY(1px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 </style>
