@@ -1,7 +1,30 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef, computed } from 'vue'
 import { useI18n } from '../composables/useI18n'
+import { get } from '../api/http'
 import type { DashboardResponse, InstrumentFactor, PositionItem, PendingOrderItem } from '../types/dashboard'
+
+export interface TradingAccountOption {
+  id: string
+  name: string
+  venue: string
+  environment: string
+  enabled: boolean
+}
+
+export interface AccountDashboardOverlay {
+  account: Record<string, any>
+  positions: PositionItem[]
+  positions_summary: { total: number; long_count: number; short_count: number; total_upl: number; items: PositionItem[] }
+  pending_orders: PendingOrderItem[]
+  ready: boolean
+  error?: string
+  errors?: Record<string, string>
+  fetched_at?: string
+}
+
+/** 子账户看板直连交易所，轮询间隔放宽，避免触发私有接口频率限制 */
+const ACCOUNT_OVERLAY_MIN_INTERVAL_MS = 8000
 
 export const useDashboardStore = defineStore('dashboard', () => {
   const { t } = useI18n()
@@ -16,10 +39,49 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const pollingTimer = ref<any>(null)
   const showAboutModal = ref<boolean>(false)
 
+  // —— 实盘看板多账户视图：主账户走 /api/all，子账户走按账户 dashboard 片段 ——
+  const accounts = ref<TradingAccountOption[]>([])
+  const accountsLoaded = ref<boolean>(false)
+  const selectedAccountId = ref<string>('')
+  const accountOverlay = shallowRef<AccountDashboardOverlay | null>(null)
+  const accountOverlayLoading = ref<boolean>(false)
+  const accountOverlayError = ref<string | null>(null)
+  let _overlaySeq = 0
+  let _overlayInflight = false
+  let _overlayLastAt = 0
+
   // Getters
-  const account = computed(() => data.value?.account || null)
-  const positions = computed<PositionItem[]>(() => data.value?.positions_summary?.items || [])
-  const pendingOrders = computed<PendingOrderItem[]>(() => data.value?.pending_orders || [])
+  const isSubAccountView = computed<boolean>(() => selectedAccountId.value !== '')
+  const selectedAccount = computed<TradingAccountOption | null>(
+    () => accounts.value.find((a) => a.id === selectedAccountId.value) || null,
+  )
+  const account = computed(() => {
+    if (isSubAccountView.value) return accountOverlay.value?.account || null
+    return data.value?.account || null
+  })
+  const positions = computed<PositionItem[]>(() => {
+    if (isSubAccountView.value) return accountOverlay.value?.positions || []
+    return data.value?.positions_summary?.items || []
+  })
+  const pendingOrders = computed<PendingOrderItem[]>(() => {
+    if (isSubAccountView.value) return accountOverlay.value?.pending_orders || []
+    return data.value?.pending_orders || []
+  })
+  // 子账户没有今日已实现统计（/api/all 只聚合主账户），空对象让 UI 显示 -- 而非 0
+  const todayStats = computed<Record<string, any>>(() => {
+    if (isSubAccountView.value) return {}
+    return (data.value as any)?.today_stats || {}
+  })
+  const accountContextError = computed<string | null>(() => {
+    if (!isSubAccountView.value) return null
+    if (accountOverlayError.value) return accountOverlayError.value
+    const errs = accountOverlay.value?.errors || {}
+    const msgs = Object.values(errs).filter((x) => !!x)
+    return msgs.length ? msgs.join('; ') : null
+  })
+  const accountContextLoading = computed<boolean>(
+    () => isSubAccountView.value && (accountOverlayLoading.value || (!accountOverlay.value && !accountOverlayError.value)),
+  )
   const factors = computed<InstrumentFactor[]>(() => {
     const rawFactors = data.value?.factors || []
     const libInstruments: any[] = (data.value as any)?.factor_library?.instruments || (data.value as any)?.factor_library_snapshot?.instruments || []
@@ -144,6 +206,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
       lastUpdated.value = new Date()
       isConnected.value = true
       error.value = null
+      if (selectedAccountId.value) void fetchAccountOverlay(false)
     } catch (err: any) {
       if (mySeq < _lastAppliedSeq) return
       console.error('[DashboardStore] fetch failed:', err)
@@ -184,6 +247,68 @@ export const useDashboardStore = defineStore('dashboard', () => {
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', _onVis)
   }
 
+  /** 读取可切换的子账户列表；未登录 / 无权限时静默隐藏切换器，不影响主看板 */
+  async function loadAccounts() {
+    try {
+      const resp = await get<{ accounts: TradingAccountOption[] }>('/api/v1/admin/trading-accounts')
+      accounts.value = Array.isArray(resp?.accounts) ? resp.accounts : []
+    } catch {
+      accounts.value = []
+    } finally {
+      accountsLoaded.value = true
+    }
+    if (selectedAccountId.value && !accounts.value.some((a) => a.id === selectedAccountId.value)) {
+      // 原选中的账户已被删除 / 不再可见：回退主账户
+      selectAccount('')
+    }
+  }
+
+  /** 拉取所选子账户的看板片段（资金、规范化持仓、挂单） */
+  async function fetchAccountOverlay(force = false) {
+    const accountId = selectedAccountId.value
+    if (!accountId) return
+    if (!force && _overlayInflight) return
+    if (!force && _overlayLastAt && Date.now() - _overlayLastAt < ACCOUNT_OVERLAY_MIN_INTERVAL_MS) return
+    const seq = ++_overlaySeq
+    _overlayInflight = true
+    accountOverlayLoading.value = true
+    try {
+      const resp = await get<AccountDashboardOverlay>(
+        `/api/v1/admin/trading-accounts/${encodeURIComponent(accountId)}/dashboard`,
+      )
+      if (seq !== _overlaySeq || accountId !== selectedAccountId.value) return
+      _overlayLastAt = Date.now()
+      accountOverlay.value = resp
+      if (resp?.ready === false) {
+        accountOverlayError.value = resp.error || t('dash.matrix.accountView.notReady')
+      } else {
+        accountOverlayError.value = null
+      }
+    } catch (err: any) {
+      if (seq !== _overlaySeq || accountId !== selectedAccountId.value) return
+      accountOverlayError.value = err?.message || t('dash.matrix.accountView.loadFailed')
+    } finally {
+      if (seq === _overlaySeq) {
+        _overlayInflight = false
+        accountOverlayLoading.value = false
+      }
+    }
+  }
+
+  /** 切换看板查看的账户；空字符串表示主账户（/api/all） */
+  function selectAccount(id: string) {
+    const next = id || ''
+    if (next === selectedAccountId.value) return
+    selectedAccountId.value = next
+    accountOverlay.value = null
+    accountOverlayError.value = null
+    accountOverlayLoading.value = false
+    _overlaySeq++
+    _overlayInflight = false
+    _overlayLastAt = 0
+    if (next) void fetchAccountOverlay(true)
+  }
+
   return {
     activeTab,
     data,
@@ -192,9 +317,18 @@ export const useDashboardStore = defineStore('dashboard', () => {
     error,
     lastUpdated,
     isConnected,
+    accounts,
+    accountsLoaded,
+    selectedAccountId,
+    selectedAccount,
+    accountOverlay,
+    isSubAccountView,
+    accountContextError,
+    accountContextLoading,
     account,
     positions,
     pendingOrders,
+    todayStats,
     factors,
     macroAssessment,
     llmRuntime,
@@ -204,5 +338,8 @@ export const useDashboardStore = defineStore('dashboard', () => {
     fetchDashboard,
     startPolling,
     stopPolling,
+    loadAccounts,
+    fetchAccountOverlay,
+    selectAccount,
   }
 })

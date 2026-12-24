@@ -23,7 +23,7 @@ from astra_backend.trading_accounts import (
     runtime_overrides,
     update_account,
 )
-from astra_backend.trading_snapshot import account_snapshot
+from astra_backend.trading_snapshot import account_dashboard, account_snapshot
 
 router = APIRouter(tags=["trading-accounts"])
 
@@ -179,3 +179,16 @@ def admin_trading_account_snapshot(
     if account is None:
         raise HTTPException(status_code=404, detail="账户不存在")
     return account_snapshot(account)
+
+
+@router.get("/api/v1/admin/trading-accounts/{account_id}/dashboard")
+def admin_trading_account_dashboard(
+    account_id: str,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    """按账户读取实盘看板片段：资金摘要、规范化持仓与挂单（只读）。"""
+    require_admin_header(x_astra_session=x_astra_session)
+    account = get_account(account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="账户不存在")
+    return account_dashboard(account)

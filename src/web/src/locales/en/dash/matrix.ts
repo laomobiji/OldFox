@@ -1,6 +1,15 @@
 export const enMatrix = {
   title: 'Live Dashboard',
   desc: 'Account, positions, orders and market indicators',
+  accountView: {
+    label: 'View account',
+    primary: 'Primary account',
+    live: 'Live',
+    demo: 'Demo',
+    loading: 'Loading account snapshot',
+    notReady: 'No exchange credentials configured for this account',
+    loadFailed: 'Failed to load account snapshot',
+  },
   kpi: {
     equity: 'Total equity',
     // Gate account unreadable for the current tier: show "--", never fake it with 0
@@ -155,6 +164,8 @@ export const enMatrix = {
     title: 'Market & Indicators',
     desc: 'Click any row for indicator details',
     empty: 'Waiting for market snapshot',
+    collapse: 'Collapse',
+    expand: 'Expand',
     col: {
       symbol: 'Symbol',
       price: 'Last',

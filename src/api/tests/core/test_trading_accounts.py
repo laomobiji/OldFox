@@ -190,5 +190,106 @@ class SnapshotRouteTests(_Sandbox):
         self.assertEqual(dict(os.environ), before, "查询不得改动全局身份")
 
 
+class DashboardRouteTests(_Sandbox):
+    """实盘看板按账户视图：资金摘要 + 规范化持仓/挂单，失败不伪造。"""
+
+    def _call(self, account_id, session="tok"):
+        from astra_backend.routers import trading_accounts as R
+        with mock.patch.object(R, "require_admin_header", return_value={"id": 1}):
+            return R.admin_trading_account_dashboard(account_id, x_astra_session=session)
+
+    def test_requires_session(self):
+        from astra_backend.routers import trading_accounts as R
+        account = self._create()
+        with self.assertRaises(Exception):
+            R.admin_trading_account_dashboard(account["id"], x_astra_session=None)
+
+    def test_missing_account_is_404(self):
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as ctx:
+            self._call("acc_missing")
+        self.assertEqual(ctx.exception.status_code, 404)
+
+    def test_not_ready_without_credentials_returns_empty_shapes(self):
+        account = self._create()
+        TA._clear_credentials(account["id"])
+        out = self._call(account["id"])
+        self.assertFalse(out["ready"])
+        self.assertEqual(out["account"], {})
+        self.assertEqual(out["positions"], [])
+        self.assertEqual(out["pending_orders"], [])
+        self.assertIn("凭证", out["error"])
+
+    def test_positions_and_orders_are_normalized_for_dashboard(self):
+        account = self._create(venue="okx", environment="live")
+        seen = {}
+
+        def fake_balances(env):
+            return [{"details": [{"ccy": "USDT", "eq": "120.5", "availBal": "100", "cashBal": "120.5", "upl": "3.2"}]}]
+
+        def fake_positions(env):
+            seen["positions"] = env.account_id
+            return [{"instId": "BTC-USDT-SWAP", "posSide": "long", "pos": "10", "avgPx": "60000",
+                     "markPx": "61000", "upl": "5.0", "uplRatio": "0.25", "imr": "40",
+                     "lever": "5", "notionalUsd": "200"}]
+
+        def fake_orders(env):
+            return [{"ordId": "o1", "instId": "BTC-USDT-SWAP", "side": "buy", "posSide": "long",
+                     "ordType": "limit", "px": "59000", "sz": "2", "cTime": "1700000000000",
+                     "state": "live"}]
+
+        def fake_algos(inst_id, env=None):
+            return [{"algoId": "a1", "posSide": "long", "state": "live", "reduceOnly": "true",
+                     "sz": "10", "slTriggerPx": "58000", "tpTriggerPx": "63000",
+                     "slTriggerPxType": "mark", "tpTriggerPxType": "mark"}]
+
+        from scripts import okx_rest
+        with mock.patch.object(okx_rest, "balances", fake_balances), \
+             mock.patch.object(okx_rest, "positions", fake_positions), \
+             mock.patch.object(okx_rest, "pending_orders", fake_orders), \
+             mock.patch.object(okx_rest, "pending_algo_orders", fake_algos):
+            out = self._call(account["id"])
+        self.assertTrue(out["ready"])
+        self.assertEqual(seen["positions"], account["id"])
+        self.assertEqual(out["account"]["total_eq"], 120.5)
+        self.assertEqual(out["account"]["avail_eq"], 100.0)
+        self.assertEqual(out["account"]["upl"], 3.2)
+        self.assertEqual(out["account"]["pos_upl_total"], 5.0)
+        self.assertEqual(out["account"]["total_pos_margin"], 40.0)
+        self.assertEqual(out["account"]["environment"], "live")
+        self.assertEqual(len(out["positions"]), 1)
+        pos = out["positions"][0]
+        self.assertEqual(pos["side"], "long")
+        self.assertEqual(pos["margin_usdt"], 40.0)
+        self.assertEqual(pos["environment"], "live")
+        self.assertEqual(pos["account_mode"], "LIVE")
+        self.assertEqual(pos["protectionStatus"], "fully_protected")
+        self.assertEqual(pos["exchangeSl"], 58000.0)
+        self.assertEqual(out["positions_summary"]["total"], 1)
+        self.assertEqual(out["positions_summary"]["long_count"], 1)
+        self.assertEqual(len(out["pending_orders"]), 1)
+        order = out["pending_orders"][0]
+        self.assertEqual(order["ordId"], "o1")
+        self.assertEqual(order["side"], "buy")
+        self.assertEqual(order["environment"], "live")
+        self.assertEqual(order["account_mode"], "LIVE")
+
+    def test_balance_failure_never_fabricates_zero_account(self):
+        account = self._create(venue="okx", environment="live")
+
+        def boom(env):
+            raise RuntimeError("down")
+
+        from scripts import okx_rest
+        with mock.patch.object(okx_rest, "balances", boom), \
+             mock.patch.object(okx_rest, "positions", lambda env: []), \
+             mock.patch.object(okx_rest, "pending_orders", lambda env: []):
+            out = self._call(account["id"])
+        self.assertTrue(out["ready"])
+        self.assertEqual(out["account"], {})
+        self.assertIn("balances", out["errors"])
+        self.assertEqual(out["pending_orders"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

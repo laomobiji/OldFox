@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -64,4 +65,144 @@ def account_snapshot(account: dict[str, Any], owner: str | int | None = None) ->
         "pending_orders": pending_orders,
         "errors": errors,
         "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def _usdt_balance_summary(balances: Any) -> dict[str, float] | None:
+    """从交易所 balances 取 USDT 资金摘要；读不到返回 None（不以 0 冒充未知）。"""
+    rows = balances if isinstance(balances, list) else []
+    details = rows[0].get("details") if rows and isinstance(rows[0], dict) else None
+    for item in details or []:
+        if not isinstance(item, dict) or str(item.get("ccy", "")).upper() != "USDT":
+            continue
+
+        def _num(key: str) -> float:
+            try:
+                return float(item.get(key) or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        return {
+            "total_eq": _num("eq"),
+            "avail_eq": _num("availBal") or _num("availEq"),
+            "cash_bal": _num("cashBal"),
+            "upl": _num("upl"),
+        }
+    return None
+
+
+def _empty_dashboard() -> dict[str, Any]:
+    return {
+        "account": {},
+        "positions": [],
+        "positions_summary": {"total": 0, "long_count": 0, "short_count": 0, "total_upl": 0.0, "items": []},
+        "pending_orders": [],
+        "ready": False,
+        "identity": "",
+        "error": "",
+        "errors": {},
+        "fetched_at": "",
+    }
+
+
+def account_dashboard(account: dict[str, Any], owner: str | int | None = None) -> dict[str, Any]:
+    """按账户装配实盘看板片段：资金摘要 + 规范化持仓/挂单（只读，直连交易所）。
+
+    持仓/挂单复用主看板的规范化与云端保护核验逻辑，前端可直接替换
+    KpiRibbon / 持仓面板 / 挂单面板 / 图表叠加的数据源。
+    """
+    from astra_backend.dashboard_payload.algo_protection import collect_algo_protection
+    from astra_backend.dashboard_payload.factors import (
+        enrich_position_risk_fields,
+        load_position_trackers,
+    )
+    from astra_backend.dashboard_payload.order_view import collect_pending_order_rows
+    from astra_backend.dashboard_payload.position_view import collect_position_rows
+    from astra_backend.trading_accounts import account_data_dir
+    from scripts.instrument_pool import load_instruments
+
+    account_id = str(account["id"])
+    snap = account_snapshot(account, owner)
+    if not snap.get("ready"):
+        return {**_empty_dashboard(), "error": snap.get("error", NOT_READY_TEXT)}
+    env = account_environment(account_id, owner)
+    if env is None:
+        return {**_empty_dashboard(), "error": NOT_READY_TEXT}
+
+    mode = str(account.get("environment") or "demo").lower()
+    account_mode = "DEMO" if mode == "demo" else "LIVE"
+    tracker_file = account_data_dir(account_id) / "position_trackers.json"
+    trackers = load_position_trackers(tracker_file)
+
+    protection_errors: list[str] = []
+    positions: list[dict[str, Any]] = []
+    collect_position_rows(
+        snap.get("positions") or [], positions, trackers, load_instruments=load_instruments,
+    )
+
+    def _fetch_json(fn, *args, **kwargs):
+        try:
+            return True, fn(*args, env=env, **kwargs), ""
+        except Exception as exc:  # 单腿读失败只记账，不伪造保护结论
+            return False, None, str(exc) or exc.__class__.__name__
+
+    if positions:
+        collect_algo_protection(
+            positions, protection_errors, _fetch_json,
+            lambda rows, trs: enrich_position_risk_fields(tracker_file, rows, trs), trackers,
+        )
+    # 规范化时读的是全局主账户环境，这里按所选账户覆盖（避免实盘/模拟标识串账）
+    for row in positions:
+        row["account_mode"] = account_mode
+        row["environment"] = mode
+
+    pending_orders: list[dict[str, Any]] = []
+    collect_pending_order_rows(
+        snap.get("pending_orders") or [], pending_orders,
+        tz_beijing=dt.timezone(dt.timedelta(hours=8)), datetime=dt,
+    )
+    for row in pending_orders:
+        row["account_mode"] = account_mode
+        row["environment"] = mode
+
+    errors = dict(snap.get("errors") or {})
+    if protection_errors:
+        errors["protection"] = "; ".join(protection_errors[:3])
+
+    long_count = sum(1 for p in positions if p.get("side") == "long")
+    short_count = sum(1 for p in positions if p.get("side") == "short")
+    total_pos_upl = round(sum((float(p.get("upl") or 0.0) for p in positions), 0.0), 2)
+    total_pos_margin = round(sum((float(p.get("margin_usdt") or 0.0) for p in positions), 0.0), 2)
+
+    account_summary: dict[str, Any] = {}
+    balance = _usdt_balance_summary(snap.get("balances"))
+    if balance is not None:
+        total_eq = round(balance["total_eq"], 2)
+        account_summary = {
+            "total_eq": total_eq,
+            "avail_eq": round(balance["avail_eq"], 2),
+            "cash_bal": round(balance["cash_bal"], 2),
+            "upl": round(balance["upl"], 2),
+            "pos_upl_total": total_pos_upl,
+            "total_pos_margin": total_pos_margin,
+            "margin_usage_pct": round(total_pos_margin / total_eq * 100, 1) if total_eq > 0 else 0.0,
+            "environment": mode,
+        }
+
+    return {
+        **_empty_dashboard(),
+        "account": account_summary,
+        "positions": positions,
+        "positions_summary": {
+            "total": len(positions),
+            "long_count": long_count,
+            "short_count": short_count,
+            "total_upl": total_pos_upl,
+            "items": positions,
+        },
+        "pending_orders": pending_orders,
+        "ready": True,
+        "identity": snap.get("identity", ""),
+        "errors": errors,
+        "fetched_at": snap.get("fetched_at", ""),
     }

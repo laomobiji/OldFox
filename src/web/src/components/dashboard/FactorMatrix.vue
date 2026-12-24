@@ -7,6 +7,7 @@
 import { computed, ref } from 'vue';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useI18n } from '../../composables/useI18n';
+import { useLocalStorage } from '../../composables/useLocalStorage';
 import { fmtNum, fmtPct, fmtPrice, arrow, dirClass } from '../../utils/format';
 import {
   Activity,
@@ -15,6 +16,8 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-vue-next';
 import BaseEmpty from '../base/BaseEmpty.vue';
 import ConfBadge from '../base/ConfBadge.vue';
@@ -28,6 +31,8 @@ const { t } = useI18n();
 
 const rows = computed(() => store.factors || []);
 const detail = ref<any>(null);
+/** 行情与指标面板收起状态（本地记忆，下次打开保持） */
+const collapsed = useLocalStorage<boolean>('astra.factor_matrix_collapsed', false);
 
 // 搜索与过滤
 const searchQuery = ref('');
@@ -155,7 +160,7 @@ const processedRows = computed(() => {
   <div class="dsh-card overflow-hidden">
     <!-- 面板头部 -->
     <header class="dsh-card-header flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-      <div>
+      <div class="flex items-center gap-2.5">
         <div class="flex items-center gap-2.5">
           <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] flex items-center gap-1.5">
             <Activity class="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -165,10 +170,21 @@ const processedRows = computed(() => {
             {{ processedRows.length }} / {{ rows.length }} {{ t('common.unitCoin') }}
           </span>
         </div>
+        <button
+          type="button"
+          class="btn btn-quiet h-7 px-2 text-3xs font-medium cursor-pointer inline-flex items-center gap-1"
+          :aria-expanded="!collapsed"
+          aria-controls="factor-matrix-body"
+          @click="collapsed = !collapsed"
+        >
+          <ChevronUp v-if="collapsed" class="h-3.5 w-3.5" />
+          <ChevronDown v-else class="h-3.5 w-3.5" />
+          <span>{{ collapsed ? t('dash.matrix.matrix.expand') : t('dash.matrix.matrix.collapse') }}</span>
+        </button>
       </div>
 
-      <!-- 搜索与筛选工具栏 -->
-      <div class="flex flex-wrap items-center gap-2.5">
+      <!-- 搜索与筛选工具栏（收起时隐藏） -->
+      <div v-show="!collapsed" class="flex flex-wrap items-center gap-2.5">
         <!-- 搜索输入框 -->
         <div class="relative">
           <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--ink-3)]" />
@@ -211,9 +227,10 @@ const processedRows = computed(() => {
       </div>
     </header>
 
-    <BaseEmpty v-if="!processedRows.length" :text="t('dash.matrix.matrix.empty')" />
+    <div v-show="!collapsed" id="factor-matrix-body">
+      <BaseEmpty v-if="!processedRows.length" :text="t('dash.matrix.matrix.empty')" />
 
-    <template v-else>
+      <template v-else>
       <!-- 桌面表格 -->
       <div class="hidden overflow-x-auto lg:block">
         <table class="table w-full" :aria-label="t('dash.matrix.matrix.title')">
@@ -405,7 +422,8 @@ const processedRows = computed(() => {
           </div>
         </div>
       </div>
-    </template>
+      </template>
+    </div>
 
     <FactorDrawer
       :factor="detail"

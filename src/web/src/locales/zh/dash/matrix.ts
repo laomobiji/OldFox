@@ -3,6 +3,17 @@ export const zhMatrix = {
   title: '实盘看板',
   desc: '账户、持仓、挂单与行情指标',
 
+  // 实盘看板多账户视图切换：主账户为 /api/all，子账户为按账户直连交易所快照
+  accountView: {
+    label: '查看账户',
+    primary: '主账户',
+    live: '实盘',
+    demo: '模拟',
+    loading: '读取该账户快照中',
+    notReady: '该账户未配置交易所凭证',
+    loadFailed: '该账户快照读取失败',
+  },
+
   kpi: {
     equity: '账户总权益',
     // Gate 当前档位读不到账户时显示「--」，绝不以 0 冒充未知
@@ -159,6 +170,8 @@ export const zhMatrix = {
     title: '行情与指标',
     desc: '点击任意行查看详细指标',
     empty: '等待行情快照',
+    collapse: '收起',
+    expand: '展开',
     col: {
       symbol: '标的',
       price: '现价',

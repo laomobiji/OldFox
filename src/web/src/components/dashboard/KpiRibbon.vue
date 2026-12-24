@@ -12,8 +12,8 @@ import BaseStat from '../base/BaseStat.vue';
 const store = useDashboardStore();
 const { t } = useI18n();
 
-const account = computed(() => store.data?.account || ({} as any));
-const today = computed(() => (store.data as any)?.today_stats || {});
+const account = computed(() => store.account || ({} as any));
+const today = computed(() => store.todayStats || {});
 
 /* ── 账户总权益：OKX 单所快照 ────────────────────────────────────────────────
  * 系统已收口为 OKX 专用，`/api/all` 的 `account` 段就是 OKX 当前档（模拟盘 /
@@ -30,7 +30,13 @@ const totalEquity = computed(() =>
   totalEquityNum.value === null ? '--' : `${fmtNum(totalEquityNum.value, 2)} U`,
 );
 
-const todayNet = computed(() => Number(today.value.net_realized ?? today.value.total_pnl ?? 0));
+/** 今日已实现：子账户视图没有当日聚合（null），显示 `--` 而非 0 */
+const todayNet = computed<number | null>(() => {
+  const raw = (today.value as any).net_realized ?? (today.value as any).total_pnl;
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
 const todayTrades = computed(() => Number(today.value.win_trades ?? 0) + Number(today.value.loss_trades ?? 0));
 const todayWinRate = computed(() => {
   const w = Number(today.value.win_trades ?? 0);
@@ -38,12 +44,17 @@ const todayWinRate = computed(() => {
   return n > 0 ? Math.round((w / n) * 100) : null;
 });
 
-const floatPnl = computed(() => Number(account.value.pos_upl_total ?? account.value.upl ?? 0));
+const floatPnl = computed<number | null>(() => {
+  const raw = account.value.pos_upl_total ?? account.value.upl;
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
 const posMargin = computed(() =>
   store.positions.reduce((s, p: any) => s + (Number(p.margin_usdt ?? p.margin ?? 0) || 0), 0),
 );
 const floatRoi = computed(() =>
-  posMargin.value > 0 ? (floatPnl.value / posMargin.value) * 100 : 0,
+  floatPnl.value !== null && posMargin.value > 0 ? (floatPnl.value / posMargin.value) * 100 : null,
 );
 
 const longCount = computed(() => store.positions.filter((p) => p.side === 'long').length);
@@ -54,12 +65,12 @@ const actualMarginUsed = computed(() => {
   return Number(account.value.total_pos_margin || 0);
 });
 
-const marginUsage = computed(() => {
+const marginUsage = computed<number | null>(() => {
   const eq = totalEquityNum.value;
   if (eq !== null && eq > 0) {
     return Math.round((actualMarginUsed.value / eq) * 1000) / 10;
   }
-  return 0;
+  return null;
 });
 
 const ocoCoverage = computed(() => {
@@ -84,7 +95,7 @@ const ocoCoverage = computed(() => {
         :value="totalEquity"
         :hint="totalEquityNum === null ? t('dash.matrix.kpi.equityEmpty') : t('dash.matrix.kpi.equityTip')"
       >
-        <template v-if="totalEquityNum !== null" #extra>
+        <template v-if="totalEquityNum !== null && todayNet !== null" #extra>
           <span class="num text-xs font-mono font-semibold" :class="todayNet >= 0 ? 'up' : 'down'">
             <template v-if="todayNet !== 0">{{ arrow(todayNet) }} </template>{{ fmtSigned(todayNet) }}
           </span>
@@ -107,8 +118,8 @@ const ocoCoverage = computed(() => {
         :bare="true"
         :label="t('dash.matrix.kpi.floatPnl')"
         :value="fmtSigned(floatPnl)"
-        :delta="store.positions.length ? `${fmtPct(floatRoi)}` : '--'"
-        :delta-tone="floatPnl >= 0 ? 'up' : 'down'"
+        :delta="store.positions.length && floatRoi !== null ? `${fmtPct(floatRoi)}` : '--'"
+        :delta-tone="(floatPnl ?? 0) >= 0 ? 'up' : 'down'"
         :hint="t('dash.matrix.kpi.floatTip')"
       />
 
@@ -122,9 +133,9 @@ const ocoCoverage = computed(() => {
       <BaseStat
         :bare="true"
         :label="t('dash.matrix.kpi.margin')"
-        :value="`${fmtNum(marginUsage, 1)}%`"
-        :delta="actualMarginUsed > 0 ? `${fmtNum(actualMarginUsed, 2)} U` : '0.00 U'"
-        :delta-tone="marginUsage > 70 ? 'down' : marginUsage > 30 ? 'warn' : 'muted'"
+        :value="marginUsage === null ? '--' : `${fmtNum(marginUsage, 1)}%`"
+        :delta="marginUsage === null ? undefined : actualMarginUsed > 0 ? `${fmtNum(actualMarginUsed, 2)} U` : '0.00 U'"
+        :delta-tone="marginUsage === null ? 'muted' : marginUsage > 70 ? 'down' : marginUsage > 30 ? 'warn' : 'muted'"
         :hint="t('dash.matrix.kpi.marginTip')"
       />
 
