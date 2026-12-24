@@ -4,12 +4,15 @@
  * failed: 从未取到数据且非加载中有错误；firstLoad: 首次加载未出结果；有数据时保底展示并附陈旧提示条（轮询失败不抹已有数据）。
  */
 import { computed } from 'vue'
-import { AlertTriangle, RefreshCw, Loader2, WifiOff } from 'lucide-vue-next'
+import { RouterLink } from 'vue-router'
+import { AlertTriangle, RefreshCw, Loader2, WifiOff, LogIn } from 'lucide-vue-next'
 import { useDashboardStore } from '../../stores/dashboard'
 import { useI18n } from '../../composables/useI18n'
 
 const store = useDashboardStore()
 const { t } = useI18n()
+
+const authRequired = computed(() => store.authRequired)
 
 /** 是否已经拿到过至少一次快照 */
 const hasData = computed(() => store.data !== null)
@@ -37,8 +40,18 @@ async function retry() {
 </script>
 
 <template>
+  <!-- ⓪ 未登录 / 会话失效：主账户真实数据仅管理员可见，展示登录引导 -->
+  <div v-if="authRequired" class="state-block">
+    <span class="state-icon"><LogIn :size="17" /></span>
+    <p class="state-title">{{ t('dash.shell.gateAuthTitle') }}</p>
+    <p class="state-desc">{{ t('dash.shell.gateAuthDesc') }}</p>
+    <RouterLink to="/admin/login" class="btn btn-primary btn-sm">
+      {{ t('dash.shell.gateAuthAction') }}
+    </RouterLink>
+  </div>
+
   <!-- ① 首次加载：骨架 -->
-  <div v-if="firstLoad" class="dg" aria-busy="true">
+  <div v-else-if="firstLoad" class="dg" aria-busy="true">
     <p class="dg-loading">
       <Loader2 :size="13" class="animate-spin shrink-0" />
       <span>{{ t('dash.shell.gateLoading') }}</span>

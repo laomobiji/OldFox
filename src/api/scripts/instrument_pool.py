@@ -17,11 +17,24 @@ except ImportError:  # scripts/ 在 sys.path
 ROOT = Path(__file__).resolve().parents[1]
 # 路径必须保持为模块级 UPPERCASE 常量，以便测试沙箱 isolate_config 统一重定向
 DATA_DIR = Path(os.environ.get("ASTRA_DATA_DIR") or ROOT / "data")
-POOL_FILE = DATA_DIR / "instrument_pool.json"
+try:
+    from astra_backend.trading_settings import shared_data_dir as _shared_data_dir
+except ImportError:  # scripts/ 在 sys.path 且仓库根不在时的兜底
+    def _shared_data_dir() -> Path:
+        override = os.environ.get("ASTRA_DATA_DIR", "").strip()
+        if override:
+            resolved = Path(override).expanduser().resolve()
+            if resolved.parent.name == "accounts":
+                return resolved.parent.parent
+            return resolved
+        return ROOT / "data"
+# 标的池 / 因子快照 / 新闻快照 / 看板缓存是跨账户共享的全局配置与数据，子账户读主目录同一份
+SHARED_DATA_DIR = _shared_data_dir()
+POOL_FILE = SHARED_DATA_DIR / "instrument_pool.json"
 TRADING_STATE_FILE = DATA_DIR / "trading_state.json"
-FACTOR_LIBRARY_FILE = DATA_DIR / "factor_library_snapshot.json"
-NEWS_SENTIMENT_FILE = DATA_DIR / "news_sentiment.json"
-DASHBOARD_CACHE_FILE = DATA_DIR / "dashboard_last_good.json"
+FACTOR_LIBRARY_FILE = SHARED_DATA_DIR / "factor_library_snapshot.json"
+NEWS_SENTIMENT_FILE = SHARED_DATA_DIR / "news_sentiment.json"
+DASHBOARD_CACHE_FILE = SHARED_DATA_DIR / "dashboard_last_good.json"
 
 TIER_PROFILES = {
     "tier_1_bluechip": {

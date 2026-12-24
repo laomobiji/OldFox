@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import tempfile
 import time
 import uuid
@@ -30,13 +31,10 @@ SECRETS_FILENAME = "trading_accounts.enc"
 ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,40}$")
 ALLOWED_ENVIRONMENTS = {"demo", "live"}
 
-#: 新账户数据目录从主数据目录继承的配置文件（账户创建时一次性拷贝）。
-SEED_FILES = (
-    "instrument_pool.json",
-    "trading_settings.json",
-    "strategy_versions.json",
-    "trading_session.json",
-)
+#: 新账户数据目录从主数据目录继承的文件。
+#: 标的池 / 交易设置 / 交易时段 / 策略版本 / 账户注册表均跨账户共享，留在主数据目录，不再播种副本，
+#: 避免子账户带着旧配置运行、与主目录分叉。
+SEED_FILES: tuple[str, ...] = ()
 
 
 class TradingAccountError(ValueError):
@@ -48,12 +46,17 @@ def _data_dir() -> Path:
     return Path(override) if override else DEFAULT_DATA_DIR
 
 
-def registry_path() -> Path:
-    return _data_dir() / REGISTRY_FILENAME
+def _root(root: str | Path | None) -> Path:
+    """注册表/凭证库所在目录；``root`` 显式传入时覆盖 ``ASTRA_DATA_DIR``。"""
+    return Path(root) if root else _data_dir()
 
 
-def secrets_path() -> Path:
-    return _data_dir() / SECRETS_FILENAME
+def registry_path(root: str | Path | None = None) -> Path:
+    return _root(root) / REGISTRY_FILENAME
+
+
+def secrets_path(root: str | Path | None = None) -> Path:
+    return _root(root) / SECRETS_FILENAME
 
 
 def account_data_dir(account_id: str) -> Path:
@@ -107,8 +110,8 @@ def _fernet(create: bool = False):
     return Fernet(KEY_FILE.read_bytes().strip())
 
 
-def _load_secrets(strict: bool = False) -> dict[str, dict[str, str]]:
-    path = secrets_path()
+def _load_secrets(strict: bool = False, root: str | Path | None = None) -> dict[str, dict[str, str]]:
+    path = secrets_path(root)
     if not path.exists():
         return {}
     fernet = _fernet(create=False)
@@ -135,8 +138,8 @@ def _save_secrets(payload: Mapping[str, Mapping[str, str]]) -> None:
     _atomic_write(secrets_path(), cipher)
 
 
-def load_credentials(account_id: str) -> dict[str, str]:
-    record = _load_secrets().get(account_id) or {}
+def load_credentials(account_id: str, root: str | Path | None = None) -> dict[str, str]:
+    record = _load_secrets(root=root).get(account_id) or {}
     return {
         "api_key": str(record.get("api_key") or ""),
         "secret_key": str(record.get("secret_key") or ""),
@@ -170,8 +173,8 @@ def fingerprint(api_key: str) -> str:
 
 # ---- 注册表 -----------------------------------------------------------------
 
-def _load_registry() -> dict[str, Any]:
-    payload = _read_json(registry_path(), {})
+def _load_registry(root: str | Path | None = None) -> dict[str, Any]:
+    payload = _read_json(registry_path(root), {})
     if not isinstance(payload, dict):
         payload = {}
     accounts = payload.get("accounts")
@@ -208,7 +211,19 @@ def _public(account: Mapping[str, Any]) -> dict[str, Any]:
     view["has_credentials"] = bool(creds["api_key"] and creds["secret_key"])
     view["fingerprint"] = fingerprint(creds["api_key"])
     view["data_dir"] = str(account_data_dir(account_id))
+    view["auto_trading"] = is_auto_trading(account)
     return view
+
+
+def is_auto_trading(account: Mapping[str, Any]) -> bool:
+    """是否允许调度器对该账户自动交易。
+
+    系统账户（无 ``owner``）默认托管；普通用户账户必须显式开启
+    ``auto_trading`` 才会被交易循环接管，避免用户接入的账户被默认拿去实盘/模拟。
+    """
+    if "auto_trading" in account:
+        return bool(account.get("auto_trading"))
+    return not bool(account.get("owner"))
 
 
 def _owned_by(account: Mapping[str, Any], owner: str | int | None) -> bool:
@@ -219,6 +234,52 @@ def _owned_by(account: Mapping[str, Any], owner: str | int | None) -> bool:
     if owner is None:
         return True
     return str(account.get("owner") or "") == str(owner)
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        from astra_gateway.pidfile import process_running
+
+        return process_running(pid)
+    except Exception:
+        return False
+
+
+def stop_account_processes(account_id: str) -> int:
+    """终止该账户正在运行的调度子进程（调度器在账户数据目录写入 .job_*.pid）。
+
+    停用/删除账户后调用，避免已在跑的交易/守护进程继续操作该账户；
+    返回实际发出终止信号的在跑进程数。
+    """
+    try:
+        account_id = _require_id(account_id)
+    except TradingAccountError:
+        return 0
+    stopped = 0
+    for pid_file in account_data_dir(account_id).glob(".job_*.pid"):
+        try:
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            pid = 0
+        if pid > 0 and pid != os.getpid() and _pid_alive(pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            deadline = time.time() + 3.0
+            while time.time() < deadline and _pid_alive(pid):
+                time.sleep(0.1)
+            if _pid_alive(pid):
+                try:
+                    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                except OSError:
+                    pass
+            stopped += 1
+        try:
+            pid_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return stopped
 
 
 def list_accounts(owner: str | int | None = None) -> list[dict[str, Any]]:
@@ -238,7 +299,8 @@ def count_accounts(owner: str | int) -> int:
 
 def create_account(*, name: str, venue: str, environment: str = "demo", enabled: bool = True,
                    api_key: str = "", secret_key: str = "", passphrase: str = "",
-                   seed_data: bool = True, owner: str | int | None = None) -> dict[str, Any]:
+                   seed_data: bool = True, owner: str | int | None = None,
+                   auto_trading: bool | None = None) -> dict[str, Any]:
     name = str(name or "").strip()
     if not name:
         raise TradingAccountError("账户名称不能为空")
@@ -265,6 +327,7 @@ def create_account(*, name: str, venue: str, environment: str = "demo", enabled:
     }
     if owner is not None:
         record["owner"] = str(owner)
+    record["auto_trading"] = bool(auto_trading) if auto_trading is not None else (owner is None)
     registry["accounts"].append(record)
     _save_registry(registry)
     try:
@@ -281,7 +344,8 @@ def create_account(*, name: str, venue: str, environment: str = "demo", enabled:
 def update_account(account_id: str, *, name: str | None = None, venue: str | None = None,
                    environment: str | None = None, enabled: bool | None = None,
                    api_key: str = "", secret_key: str = "", passphrase: str = "",
-                   owner: str | int | None = None) -> dict[str, Any]:
+                   owner: str | int | None = None,
+                   auto_trading: bool | None = None) -> dict[str, Any]:
     account_id = _require_id(account_id)
     registry = _load_registry()
     record = _find(registry, account_id)
@@ -302,16 +366,24 @@ def update_account(account_id: str, *, name: str | None = None, venue: str | Non
         if environment not in ALLOWED_ENVIRONMENTS:
             raise TradingAccountError(f"环境必须是 {sorted(ALLOWED_ENVIRONMENTS)} 之一")
         record["environment"] = environment
+    if auto_trading is not None:
+        record["auto_trading"] = bool(auto_trading)
     if enabled is not None:
         record["enabled"] = bool(enabled)
+        if not record["enabled"]:
+            # 停用即撤销托管，避免重新启用后未再确认就恢复自动交易
+            record["auto_trading"] = False
+    should_stop = (enabled is not None and not enabled) or (auto_trading is False)
     record["updated_at"] = int(time.time())
     _save_registry(registry)
     if api_key or secret_key or passphrase:
         set_credentials(account_id, api_key=api_key, secret_key=secret_key, passphrase=passphrase)
+    if should_stop:
+        stop_account_processes(account_id)
     return _public(record)
 
 
-def delete_account(account_id: str, *, remove_data: bool = False, owner: str | int | None = None) -> bool:
+def delete_account(account_id: str, *, remove_data: bool = True, owner: str | int | None = None) -> bool:
     account_id = _require_id(account_id)
     registry = _load_registry()
     record = _find(registry, account_id)
@@ -322,6 +394,7 @@ def delete_account(account_id: str, *, remove_data: bool = False, owner: str | i
     if len(registry["accounts"]) == before:
         return False
     _save_registry(registry)
+    stop_account_processes(account_id)
     _clear_credentials(account_id)
     if remove_data:
         shutil.rmtree(account_data_dir(account_id), ignore_errors=True)
@@ -330,12 +403,17 @@ def delete_account(account_id: str, *, remove_data: bool = False, owner: str | i
 
 # ---- 运行期接入 -------------------------------------------------------------
 
-def runtime_overrides(account_id: str, owner: str | int | None = None) -> dict[str, str] | None:
-    """返回该账户的交易身份（交易所/环境/凭证）；未配置凭证时返回 None。"""
-    account = _find(_load_registry(), str(account_id or "").strip())
+def runtime_overrides(account_id: str, owner: str | int | None = None,
+                      root: str | Path | None = None) -> dict[str, str] | None:
+    """返回该账户的交易身份（交易所/环境/凭证）；未配置凭证时返回 None。
+
+    ``root`` 显式指定注册表与凭证库所在目录（交易子进程的 ``ASTRA_DATA_DIR``
+    指向账户自己的数据目录，需回溯到主数据目录解析）。
+    """
+    account = _find(_load_registry(root), str(account_id or "").strip())
     if account is None or not _owned_by(account, owner):
         return None
-    creds = load_credentials(account["id"])
+    creds = load_credentials(account["id"], root=root)
     if not creds["api_key"] or not creds["secret_key"]:
         return None
     return {

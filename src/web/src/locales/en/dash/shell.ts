@@ -9,6 +9,7 @@ export const enShell = {
   updatedLabel: 'Updated',
   staleWarn: 'No update for {n} min — pipeline may be broken',
   connLost: 'Backend connection lost, retrying…',
+  connAuth: 'Not signed in',
   settings: {
     title: 'Preferences',
     theme: 'Appearance',
@@ -33,6 +34,9 @@ export const enShell = {
   },
 
   gateLoading: 'Connecting to the market hub…',
+  gateAuthTitle: 'Admin sign-in required',
+  gateAuthDesc: 'The live dashboard shows the primary account’s real positions and decisions. Sign in as an administrator to continue.',
+  gateAuthAction: 'Go to admin sign-in',
   gateFailedTitle: 'Failed to load market data',
   gateFailedDesc: 'No data could be fetched from the backend, so this page has nothing to show.',
   gateRetry: 'Retry',

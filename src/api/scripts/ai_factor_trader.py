@@ -214,20 +214,26 @@ WORKSPACE_DIR = str(_PROJECT_ROOT)
 # 多账户：调度器为每个账户拉起的进程带 ASTRA_DATA_DIR 指向账户独立目录，
 # 持仓追踪、挂单意图、冷却、熔断与锁文件因此天然按账户隔离。
 DATA_DIR = os.environ.get("ASTRA_DATA_DIR") or os.path.join(WORKSPACE_DIR, "data")
+try:
+    from astra_backend.trading_settings import shared_data_dir as _shared_data_dir
+    SHARED_DATA_DIR = str(_shared_data_dir())
+except Exception:
+    SHARED_DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
 LOGS_DIR = os.path.join(WORKSPACE_DIR, "logs")
+_ACCOUNT_ID = os.environ.get("ASTRA_ACCOUNT_ID", "").strip()
 
 LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")
 # 周期收尾的台账/DB spawn 总闸（模块导入时快照——测试用
 # patch.dict(clear=True) 清空环境也抹不掉）。生产不设 ASTRA_LEDGER_SYNC_DISABLED。
 LEDGER_AUTOSYNC_ENABLED = str(os.environ.get("ASTRA_LEDGER_SYNC_DISABLED", "")).strip().lower() not in ("1", "true", "yes")
-LOG_FILE = os.path.join(LOGS_DIR, "ai_factor_trader.log")
+# 多账户日志隔离：子账户写自己的日志文件，主账户保持原文件名，看板按账户读取
+LOG_FILE = os.path.join(LOGS_DIR, f"ai_factor_trader.{_ACCOUNT_ID}.log" if _ACCOUNT_ID else "ai_factor_trader.log")
 POSITION_TRACKER_FILE = os.path.join(DATA_DIR, "position_trackers.json")
 # 信号日记路径由 _signal_journal_file() 在调用期解析 DATA_DIR，避免导入期固定路径
 STOP_COOLDOWN_FILE = os.path.join(DATA_DIR, "stop_cooldown.json")
 CIRCUIT_BREAKER_FILE = os.path.join(DATA_DIR, "circuit_breaker.json")
-NEWS_SENTIMENT_FILE = os.path.join(DATA_DIR, "news_sentiment.json")
+NEWS_SENTIMENT_FILE = os.path.join(SHARED_DATA_DIR, "news_sentiment.json")
 AI_POSITION_MANAGEMENT_FILE = os.path.join(DATA_DIR, "ai_position_management.json")
-_ACCOUNT_ID = os.environ.get("ASTRA_ACCOUNT_ID", "").strip()
 TRADER_LOCK_FILE = os.path.join(DATA_DIR, f".ai_factor_trader{'.' + _ACCOUNT_ID if _ACCOUNT_ID else ''}.lock")
 TRADER_SLOT_FILE = os.path.join(DATA_DIR, ".ai_factor_trader_slot.json")
 
@@ -743,7 +749,7 @@ def ensure_cloud_position_protection(inst_id: str, pos_side: str, size: float, t
         reconcile_stop=reconcile_stop)
 
 def build_signal_snapshot(f: dict) -> dict:
-    return _signal_snapshot_build(f, data_dir=DATA_DIR)
+    return _signal_snapshot_build(f, data_dir=SHARED_DATA_DIR)
 
 #: 平仓证据归档路径（调用期解析 DATA_DIR 以尊重配置隔离）
 def _close_evidence_file() -> str:

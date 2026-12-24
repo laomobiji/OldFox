@@ -22,6 +22,7 @@ const health = computed(() => (store.data as any)?.data_health || {});
 const breaker = computed(() => (store.data as any)?.state_snapshot?.circuit_breaker || {});
 
 const engine = computed(() => {
+  if (store.authRequired) return { dot: 'warn', cls: '', label: t('dash.shell.connAuth') };
   if (!store.isConnected) return { dot: 'error', cls: 'down', label: t('dash.shell.connLost') };
   const s = String(health.value.status || '').toUpperCase();
   if (s === 'LIVE') return { dot: 'active', cls: '', label: t('status.live') };

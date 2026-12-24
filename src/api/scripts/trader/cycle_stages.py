@@ -230,7 +230,13 @@ def preflight_reconcile_and_housekeeping(*,
             import time as _time
             from scripts.risk_constants import trading_parameter
 
-            news_cache = os.path.join(WORKSPACE_DIR, "data", "news_sentiment.json")
+            # 新闻快照是跨账户共享的主数据目录文件（由主账户 news 作业持续刷新）；
+            # 子账户只读共享缓存，不各自重复抓取写入账户目录。
+            try:
+                from astra_backend.trading_settings import shared_data_dir
+                news_cache = str(shared_data_dir() / "news_sentiment.json")
+            except Exception:
+                news_cache = os.path.join(WORKSPACE_DIR, "data", "news_sentiment.json")
             news_fresh_ttl = trading_parameter("ASTRA_NEWS_FRESH_TTL_SECONDS")
             _skip_harvester = False
             if news_fresh_ttl > 0 and os.path.exists(news_cache):
@@ -242,7 +248,7 @@ def preflight_reconcile_and_housekeeping(*,
                             print(f"[News Harvester] 复用新鲜新闻快照（age={_news_age:.0f}s < {news_fresh_ttl:.0f}s），跳过重复抓取")
                 except OSError:
                     pass
-            if not _skip_harvester:
+            if not _skip_harvester and not os.environ.get("ASTRA_ACCOUNT_ID"):
                 _run_captured(harvester_script, label="news_harvester", timeout=25)
     except Exception as e:
         print(f"News Harvester sync warning: {e}")

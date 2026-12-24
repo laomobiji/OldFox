@@ -34,7 +34,7 @@ from scripts.trader.cloud_protection import (
 )
 from scripts.trader.venue_protection import DEFAULT_RENEW_WITHIN_S, _expiry
 
-DATA_DIR = ROOT / "data"
+DATA_DIR = Path(os.environ.get("ASTRA_DATA_DIR") or str(ROOT / "data"))
 WATCHDOG_LOCK_FILE = DATA_DIR / ".protection_watchdog.lock"
 WATCHDOG_STATE_FILE = DATA_DIR / "protection_watchdog_state.json"
 POSITION_TRACKER_FILE = DATA_DIR / "position_trackers.json"

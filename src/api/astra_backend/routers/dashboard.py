@@ -28,16 +28,26 @@ _CANDLES_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
 
 @router.get("/api/all")
-async def get_all_data(full: bool = Query(False, description="返回完整载荷（含全部历史明细/台账/日志）")):
+async def get_all_data(
+    full: bool = Query(False, description="返回完整载荷（含全部历史明细/台账/日志）"),
+    x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+):
     """默认瘦身载荷（体积约为完整版的 1/2），省略项见响应里的 `_meta.omitted`。
 
     需要旧版逐字节一致的行为时用 `?full=1`；历史明细走 `/api/v1/cache/brain-history`。
+    主账户数据仅管理员可见，匿名访客返回 401。
     """
+    require_admin_header(x_astra_admin_token, x_astra_session)
     return await dash_app.get_all_data(full=full)
 
 
 @router.get("/api/overview")
-async def get_overview():
+async def get_overview(
+    x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+):
+    require_admin_header(x_astra_admin_token, x_astra_session)
     return await dash_app.get_overview()
 
 
@@ -55,8 +65,7 @@ def cache(resource: str, x_astra_admin_token: str | None = Header(default=None),
     filename = allowed.get(resource)
     if not filename:
         raise HTTPException(status_code=404, detail="unknown cache resource")
-    if resource == "ledger":
-        require_admin_header(x_astra_admin_token, x_astra_session)
+    require_admin_header(x_astra_admin_token, x_astra_session)
     data = read_json(filename, [] if resource == "ledger" else {})
     if resource == "brain-history":
         data = with_entry_outcomes(data, DATA_DIR)
@@ -64,8 +73,17 @@ def cache(resource: str, x_astra_admin_token: str | None = Header(default=None),
 
 
 @router.get("/api/v1/public/ledger")
-def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
-    """公开全量台账接口：供台账视图与外部统计读取完整生命周期历史记录（突破常规仪表盘 60 笔切片限制）。"""
+def public_ledger(
+    all_time: bool = Query(default=False),
+    account_id: str = Query(default=""),
+    x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    """全量台账接口：供后台台账视图读取完整生命周期历史记录（突破常规仪表盘 60 笔切片限制）。
+
+    含主账户或指定子账户（``account_id``）的真实成交数据，仅管理员可访问。
+    """
+    require_admin_header(x_astra_admin_token, x_astra_session)
     from astra_backend.dashboard_payload.ledger_view import (
         load_ledger_lifecycle_trades,
         load_signal_journal_by_inst,
@@ -76,7 +94,18 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
     from astra_backend.dashboard_payload.reset_state import read_reset_initial_state
     from scripts.evolution.observability import classify_snapshot_observability, prune_snapshot
 
-    data_dir = ROOT / "data"
+    account_id = str(account_id or "").strip()
+    if account_id:
+        from astra_backend.trading_accounts import account_data_dir, get_account
+
+        if get_account(account_id) is None:
+            raise HTTPException(status_code=404, detail="账户不存在")
+        data_dir = account_data_dir(account_id)
+        # 传账户目录自身作为 workspace_dir，避免 signal_journal 回退到主账户数据目录造成串账
+        workspace_dir = str(data_dir)
+    else:
+        data_dir = ROOT / "data"
+        workspace_dir = str(ROOT)
     ledger_file = data_dir / "trading_ledger.json"
 
     def _resolve_configured_reset_time() -> str:
@@ -87,7 +116,8 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
             if not rt or str(rt) <= "2026-01-01 00:00:00":
                 from astra_backend.dashboard_payload.readers import read_json as _read_json_file
                 acc_init = _read_json_file(str(data_dir / "account_initial_state.json"), {})
-                evo_fallback = str(acc_init.get("evolution_start_time") or os.environ.get("ASTRA_EVOLUTION_START_TIME") or "")
+                env_fallback = os.environ.get("ASTRA_EVOLUTION_START_TIME") if not account_id else ""
+                evo_fallback = str(acc_init.get("evolution_start_time") or env_fallback or "")
                 if evo_fallback and evo_fallback > "2026-01-01 00:00:00":
                     rt = evo_fallback
         except Exception:
@@ -102,7 +132,7 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
         reset_time = ledger_min_time
 
     valid_trades, _ = load_ledger_lifecycle_trades(
-        str(ledger_file), str(ROOT), False, reset_time
+        str(ledger_file), workspace_dir, False, reset_time
     )
 
     # 透明披露全量历史与旧纪元汇总（不删不藏，供前台在“本期新策略”视图下同步展示历史归档摘要）
@@ -180,7 +210,7 @@ def public_ledger(all_time: bool = Query(default=False)) -> dict[str, Any]:
     try:
         import sqlite3
         from scripts.db_manager import DB_PATH
-        if os.path.exists(DB_PATH):
+        if not account_id and os.path.exists(DB_PATH):
             conn = sqlite3.connect(DB_PATH)
             cur = conn.cursor()
             cur.execute("SELECT count(*) FROM trades")
@@ -270,10 +300,15 @@ def market_candles(inst_id: str, bar: str = "1H", limit: int = 150, response: Re
 
 
 @router.get("/api/v1/equity_history")
-def equity_history(days: int = 14) -> dict[str, Any]:
-    """权益迷你曲线（公开，与 /api/all 同级暴露）：
+def equity_history(
+    days: int = 14,
+    x_astra_admin_token: str | None = Header(default=None),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    """权益迷你曲线（仅管理员可见，与 /api/all 同级）：
     初始资金 + 按北京时区自然日累计的已实现净盈亏（含手续费口径以台账 net_pnl 为准）。
     仅用于前端 sparkline 形状，精确数值以账户接口为准。"""
+    require_admin_header(x_astra_admin_token, x_astra_session)
     import datetime as _dt
     try:
         days = max(5, min(60, int(days)))

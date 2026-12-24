@@ -6,6 +6,7 @@
 import { computed, ref, watch, onMounted } from 'vue';
 import { Download, ScrollText, Landmark, Zap, Database } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
+import { get } from '../../api/http';
 import DataGate from '../../components/dashboard/DataGate.vue';
 import { useI18n } from '../../composables/useI18n';
 import { fmtNum, fmtSigned, fmtPct, fmtPrice, arrow, dirClass, cleanReason, fmtDate, fmtDateTime, parseTime } from '../../utils/format';
@@ -30,33 +31,34 @@ const allTimeScope = ref<boolean>(false);
 const isUserToggle = ref<boolean>(false);
 
 async function loadFullLedger() {
+  const requestedAccount = store.selectedAccountId;
   loadingFull.value = true;
   try {
-    const res = await fetch(`/api/v1/public/ledger?all_time=${allTimeScope.value ? 1 : 0}`);
-    if (res.ok) {
-      const json = await res.json();
-      if (Array.isArray(json?.trades)) {
-        fullTrades.value = json.trades;
-        fullLoaded.value = true;
-        if (isUserToggle.value) {
-          const count = json.closed_count ?? fullTrades.value.length;
-          toast.ok(allTimeScope.value
-            ? t('dash.ledger.loadedAll', undefined, { n: count })
-            : t('dash.ledger.loadedCycle', undefined, { n: count }));
-          isUserToggle.value = false;
-        }
+    const accountParam = requestedAccount ? `&account_id=${encodeURIComponent(requestedAccount)}` : '';
+    const json = await get<any>(`/api/v1/public/ledger?all_time=${allTimeScope.value ? 1 : 0}${accountParam}`);
+    if (requestedAccount !== store.selectedAccountId) return; // 账户已切换：丢弃旧账户响应，避免串账
+    if (Array.isArray(json?.trades)) {
+      fullTrades.value = json.trades;
+      fullLoaded.value = true;
+      if (isUserToggle.value) {
+        const count = json.closed_count ?? fullTrades.value.length;
+        toast.ok(allTimeScope.value
+          ? t('dash.ledger.loadedAll', undefined, { n: count })
+          : t('dash.ledger.loadedCycle', undefined, { n: count }));
+        isUserToggle.value = false;
       }
     } else if (isUserToggle.value) {
       toast.err(t('dash.ledger.loadFailed'));
       isUserToggle.value = false;
     }
   } catch {
+    if (requestedAccount !== store.selectedAccountId) return;
     if (isUserToggle.value) {
       toast.err(t('dash.ledger.loadNetworkError'));
       isUserToggle.value = false;
     }
   } finally {
-    loadingFull.value = false;
+    if (requestedAccount === store.selectedAccountId) loadingFull.value = false;
   }
 }
 
@@ -88,10 +90,10 @@ function isLedgerVisible(x: any): boolean {
 }
 
 const all = computed<any[]>(() => {
-  const rows = fullLoaded.value ? fullTrades.value : ((store.data as any)?.trades || []);
+  const rows = fullLoaded.value ? fullTrades.value : store.trades;
   return rows.filter(isLedgerVisible);
 });
-const perf = computed<any>(() => (store.data as any)?.performance || {});
+const perf = computed<any>(() => store.performance);
 
 /* —— 筛选状态 —— */
 const fMode = ref<'all' | 'live' | 'demo'>('all');
@@ -142,6 +144,18 @@ const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / P
 
 watch([fMode, fStatus, fSide, fResult, fInst], () => { page.value = 1; });
 watch(filtered, () => { if (page.value > pageCount.value) page.value = pageCount.value; });
+
+/* 全局账户切换：台账与日志必须一起切到同一账户，清空旧账户筛选与分页并重取全量台账 */
+watch(() => store.selectedAccountId, () => {
+  fullLoaded.value = false;
+  fullTrades.value = [];
+  loadingFull.value = false;
+  isUserToggle.value = false;
+  fInst.value = 'all';
+  page.value = 1;
+  detail.value = null;
+  loadFullLedger();
+});
 const rows = computed(() => filtered.value.slice((page.value - 1) * PAGE, page.value * PAGE));
 
 /* —— 统计指标 —— */
@@ -257,8 +271,14 @@ const snapshotAudit = computed(() => {
   return { ...counts, total: filtered.value.length, unobservable: counts.PRICE_ONLY + counts.NONE };
 });
 
-/** /api/all 台账截断披露（存在省略时显式提示条数，绝不静默截断） */
+/** 台账截断披露：子账户按该账户台账切片计数，主账户读 /api/all 省略元数据 */
 const truncation = computed<{ kept: number; total: number } | null>(() => {
+  if (store.isSubAccountView) {
+    const kept = (store.accountOverlay?.trades || []).length;
+    const total = Number(store.accountOverlay?.trades_total);
+    if (!Number.isFinite(total) || kept >= total) return null;
+    return { kept, total };
+  }
   const o = (store.data as any)?._meta?.omitted?.trades;
   const kept = Number(o?.kept);
   const total = Number(o?.total);

@@ -66,12 +66,14 @@ class ThinShellTests(_Base):
         impl = mock.AsyncMock(return_value={"ok": 1})
         self._start(mock.patch.object(A.dash_app, "get_all_data", impl))
         self.assertEqual(_run(A.get_all_data(full=True)), {"ok": 1})
+        self.admin.assert_called_once()
         impl.assert_awaited_once_with(full=True)
 
     def test_overview_is_a_thin_async_shell(self):
         impl = mock.AsyncMock(return_value={"ov": 1})
         self._start(mock.patch.object(A.dash_app, "get_overview", impl))
         self.assertEqual(_run(A.get_overview()), {"ov": 1})
+        self.admin.assert_called_once()
         impl.assert_awaited_once_with()
 
 
@@ -82,10 +84,10 @@ class CacheRouteTests(_Base):
         self.assertEqual(ctx.exception.status_code, 404)
         self.assertNotIn("nope", ctx.exception.detail)
 
-    def test_public_resources_do_not_require_an_admin_header(self):
-        out = A.cache("decisions")
+    def test_cache_resources_require_an_admin_header(self):
+        out = A.cache("decisions", x_astra_admin_token="tok", x_astra_session="s")
         self.assertIsInstance(out, JSONResponse)
-        self.admin.assert_not_called()
+        self.admin.assert_called_once_with("tok", "s")
         self.read_json.assert_called_once_with("ai_brain_decisions.json", {})
         self.assertEqual(_body(out), {"k": 1})
 
@@ -96,8 +98,9 @@ class CacheRouteTests(_Base):
         self.read_json.assert_called_once_with("trading_ledger.json", [])
         self.assertEqual(_body(out), [])
 
-    def test_brain_history_is_a_public_resource(self):
-        A.cache("brain-history")
+    def test_brain_history_requires_an_admin_header(self):
+        A.cache("brain-history", x_astra_admin_token="tok", x_astra_session="s")
+        self.admin.assert_called_once_with("tok", "s")
         self.read_json.assert_called_once_with("ai_brain_history.json", {})
 
 

@@ -414,10 +414,14 @@ def fetch_single_instrument_data(item, all_positions, usdt_available, *,
         _fl_mod = sys.modules.get("scripts.factor_library")
         _fl_path = getattr(_fl_mod, "FACTOR_LIB_CACHE_FILE", None) if _fl_mod is not None else None
         if not _fl_path and (os.environ.get("ASTRA_DATA_DIR") or ("pytest" not in sys.modules and "unittest" not in sys.modules)):
-            _fl_path = os.path.join(
-                os.environ.get("ASTRA_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data"),
-                "factor_library_snapshot.json",
-            )
+            try:
+                from astra_backend.trading_settings import shared_data_dir
+                _fl_path = os.path.join(str(shared_data_dir()), "factor_library_snapshot.json")
+            except Exception:
+                _fl_path = os.path.join(
+                    os.environ.get("ASTRA_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data"),
+                    "factor_library_snapshot.json",
+                )
         if _fl_path and os.path.exists(_fl_path):
             with open(_fl_path, "r", encoding="utf-8") as _fp:
                 _snap = json.load(_fp)

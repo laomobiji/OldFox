@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from astra_backend.math_utils import safe_float as _shared_safe_float
+from astra_backend.trading_settings import shared_data_dir as _shared_data_dir
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = Path(PROJECT_ROOT)
@@ -69,7 +70,11 @@ def _get_system_version_tag() -> str:
     return f"v{__version__}"
 
 WORKSPACE_DIR = PROJECT_ROOT
-DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
+# 账户级数据目录：多账户交易子进程通过 ASTRA_DATA_DIR 指向 accounts/<id>，
+# 决策缓存/历史/提示词快照/记忆/主脑锁/健康状态都随账户隔离，避免串账与锁竞争。
+DATA_DIR = os.environ.get("ASTRA_DATA_DIR") or os.path.join(WORKSPACE_DIR, "data")
+# 跨账户共享的市场数据目录：因子快照、新闻快照、管理员提示词覆盖层（主数据目录）。
+SHARED_DATA_DIR = str(_shared_data_dir())
 from market_data_service import fetch_single_indicator, fetch_ticker, fetch_candles
 from scripts.brain.packages import fetch_single_instrument_package as _fetch_single_instrument_package
 from scripts.brain.prompt import (
@@ -147,11 +152,11 @@ def _record_cycle_health(status: str, reason: str = "") -> None:
 AI_POSITION_MANAGEMENT_FILE = os.path.join(DATA_DIR, "ai_position_management.json")
 AI_LAST_PROMPT_FILE = os.path.join(DATA_DIR, "ai_brain_last_prompt.txt")
 VENUE_HEALTH_FILE = os.path.join(DATA_DIR, "venue_health.json")
-FACTOR_LIBRARY_FILE = os.path.join(DATA_DIR, "factor_library_snapshot.json")
-NEWS_SENTIMENT_FILE = os.path.join(DATA_DIR, "news_sentiment.json")
+FACTOR_LIBRARY_FILE = os.path.join(SHARED_DATA_DIR, "factor_library_snapshot.json")
+NEWS_SENTIMENT_FILE = os.path.join(SHARED_DATA_DIR, "news_sentiment.json")
 AI_MEMORY_MD_FILE = os.path.join(DATA_DIR, "AI_TRADING_MEMORY.md")
 AI_MEMORY_FILE = os.path.join(DATA_DIR, "ai_trading_memory.json")
-PROMPT_OVERRIDE_FILE = os.path.join(DATA_DIR, "system_prompt_override.txt")
+PROMPT_OVERRIDE_FILE = os.path.join(SHARED_DATA_DIR, "system_prompt_override.txt")
 AI_BRAIN_LOCK_FILE = os.path.join(DATA_DIR, ".ai_brain_cycle.lock")
 DECISION_MAX_AGE_SECONDS = 300
 
@@ -764,7 +769,8 @@ def execute_batch_ai_brain_cycle(
     update_factor_library_snapshot(
         WORKSPACE_DIR=WORKSPACE_DIR,
         os=os,
-        sys=sys    )
+        sys=sys,
+        data_dir=SHARED_DATA_DIR    )
 
     try:
         from scripts.brain.packages import (

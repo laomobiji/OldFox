@@ -22,7 +22,7 @@ const store = useDashboardStore();
 const { t } = useI18n();
 
 const latestCycle = computed(() => {
-  const hist = store.data?.ai_brain_history;
+  const hist = store.aiBrainHistory;
   return Array.isArray(hist) && hist.length > 0 ? hist[0] : null;
 });
 

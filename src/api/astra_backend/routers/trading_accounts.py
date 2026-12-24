@@ -36,6 +36,7 @@ class TradingAccountCreate(BaseModel):
     api_key: str
     secret_key: str
     passphrase: str = ""
+    auto_trading: bool | None = None
 
 
 class TradingAccountUpdate(BaseModel):
@@ -46,6 +47,7 @@ class TradingAccountUpdate(BaseModel):
     api_key: str = ""
     secret_key: str = ""
     passphrase: str = ""
+    auto_trading: bool | None = None
 
 
 class TradingAccountTest(BaseModel):
@@ -75,7 +77,7 @@ def admin_create_trading_account(
         account = create_account(
             name=payload.name, venue=payload.venue, environment=payload.environment,
             enabled=payload.enabled, api_key=payload.api_key, secret_key=payload.secret_key,
-            passphrase=payload.passphrase,
+            passphrase=payload.passphrase, auto_trading=payload.auto_trading,
         )
     except TradingAccountError as exc:
         _raise(exc)
@@ -96,12 +98,13 @@ def admin_update_trading_account(
         account = update_account(
             account_id, name=payload.name, venue=payload.venue, environment=payload.environment,
             enabled=payload.enabled, api_key=payload.api_key, secret_key=payload.secret_key,
-            passphrase=payload.passphrase,
+            passphrase=payload.passphrase, auto_trading=payload.auto_trading,
         )
     except TradingAccountError as exc:
         _raise(exc)
     audit_record("trading_account.update", "success", {
         "account_id": account_id, "enabled": account["enabled"], "environment": account["environment"],
+        "auto_trading": account["auto_trading"],
     })
     return {"account": account}
 
@@ -109,7 +112,7 @@ def admin_update_trading_account(
 @router.delete("/api/v1/admin/trading-accounts/{account_id}")
 def admin_delete_trading_account(
     account_id: str,
-    remove_data: bool = False,
+    remove_data: bool = True,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict[str, Any]:
     require_superadmin(x_astra_session)

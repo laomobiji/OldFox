@@ -132,16 +132,26 @@ def _selected_environment(values: Mapping[str, str] | None = None) -> OKXEnviron
 
 def _account_override(values: Mapping[str, str] | None) -> OKXEnvironment | None:
     """多账户运行进程：交易身份由账户注册表注入（凭证已按账户隔离）。"""
-    account_id = str((values or os.environ).get("ASTRA_ACCOUNT_ID") or "").strip()
+    env = values or os.environ
+    account_id = str(env.get("ASTRA_ACCOUNT_ID") or "").strip()
     if not account_id:
         return None
     try:
-        from astra_backend.trading_accounts import runtime_overrides
+        from astra_backend.trading_accounts import REGISTRY_FILENAME, runtime_overrides
     except Exception:
         return None
     over = runtime_overrides(account_id)
     if not over:
-        return None
+        # 交易子进程的 ASTRA_DATA_DIR 指向 <主数据目录>/accounts/<id>，
+        # 注册表与凭证库仍在主数据目录：按该布局回溯一级再解析。
+        data_dir = str(env.get("ASTRA_DATA_DIR") or "").strip()
+        if data_dir:
+            root = Path(data_dir).resolve().parents[1]
+            if (root / REGISTRY_FILENAME).is_file():
+                over = runtime_overrides(account_id, root=root)
+    if not over:
+        # 已注入账户身份却解析不到凭证时必须 fail-closed，绝不能静默回落到主账户凭证
+        raise ValueError(f"交易账户 {account_id} 凭证不可用：注册表或凭证库缺失")
     venue = over["venue"]
     base_url = _resolve_venue_base_url(venue, over["mode"], dict(values or os.environ))
     return OKXEnvironment(

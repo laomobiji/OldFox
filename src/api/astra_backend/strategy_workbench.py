@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from astra_backend.file_locks import file_lock
 from astra_backend.policy.io import _atomic_write_json
-from astra_backend.trading_settings import config_path
+from astra_backend.trading_settings import shared_data_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 Feature = Literal[
@@ -116,7 +116,14 @@ def _coerce_risk_overrides(values: dict[str, Any]) -> dict[str, float | int]:
 
 
 def _path() -> Path:
-    return config_path(ROOT).with_name("strategy_versions.json")
+    """策略版本库路径：始终落在跨账户共享的主数据目录。
+
+    ``strategy_versions.json`` 内部按账户身份分桶（``active[account]`` 等），
+    文件本身必须全局共享。交易子进程的 ``ASTRA_DATA_DIR`` 指向
+    ``<主数据目录>/accounts/<id>``，这里按该布局回溯一级，避免子进程
+    读到账户目录下的空副本而按默认策略运行。
+    """
+    return shared_data_dir(ROOT) / "strategy_versions.json"
 
 
 def _read(path: Path) -> dict:

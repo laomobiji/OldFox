@@ -5,14 +5,167 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from astra_backend.trading_accounts import runtime_overrides
 
 NOT_READY_TEXT = "交易所私有接口未配置凭证"
+_API_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _read_json_file(path: Path) -> Any:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _account_local_context(account_id: str, positions: list[dict[str, Any]], fetched_at: str) -> dict[str, Any]:
+    """读取该账户自己的 AI 裁决/因子/日志/提示词，避免子账户视图混入主账户数据。"""
+    from astra_backend.dashboard_payload.factors_view import build_factors_list
+    from astra_backend.dashboard_payload.health import build_ai_health
+    from astra_backend.trading_accounts import account_data_dir
+    from astra_backend.trading_settings import shared_data_dir
+    from scripts.trader.entry_outcomes import with_entry_outcomes
+
+    data_dir = account_data_dir(account_id)
+    history: list[Any] = []
+    raw_history = _read_json_file(data_dir / "ai_brain_history.json")
+    if isinstance(raw_history, list):
+        history = [dict(item) for item in raw_history[:25] if isinstance(item, dict)]
+        try:
+            history = with_entry_outcomes(history, data_dir)
+        except Exception:
+            pass
+    timestamp_full = fetched_at or time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        factors = build_factors_list(
+            str(data_dir / "ai_brain_decisions.json"),
+            str(data_dir / "trading_state.json"),
+            str(shared_data_dir() / "factor_library_snapshot.json"),
+            positions,
+            timestamp_full,
+        )[0]
+    except Exception:
+        factors = []
+    logs: list[str] = []
+    log_file = _API_ROOT / "logs" / f"ai_factor_trader.{account_id}.log"
+    if log_file.exists():
+        try:
+            logs = log_file.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
+        except Exception:
+            logs = []
+    try:
+        ai_health = build_ai_health(data_dir, history)
+    except Exception:
+        ai_health = {}
+    ai_last_prompt = ""
+    prompt_file = data_dir / "ai_brain_last_prompt.txt"
+    if prompt_file.exists():
+        try:
+            ai_last_prompt = prompt_file.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            ai_last_prompt = ""
+    # 该账户自己的台账/复盘/心法：取数规则对齐主看板，但只用账户目录，绝不回退主账户数据
+    trades: list[dict[str, Any]] = []
+    trades_total = 0
+    performance: dict[str, Any] = {}
+    try:
+        from astra_backend.dashboard_payload.ledger_view import load_ledger_lifecycle_trades
+        from astra_backend.dashboard_payload.readers import read_json as _read_panel_json
+        from astra_backend.dashboard_payload.reset_state import read_reset_initial_state
+
+        reset_time = "1970-01-01 00:00:00"
+        try:
+            rt, _ = read_reset_initial_state(str(data_dir))
+            if not rt or str(rt) <= "2026-01-01 00:00:00":
+                acc_init = _read_panel_json(str(data_dir / "account_initial_state.json"), {})
+                evo_fallback = str(acc_init.get("evolution_start_time") or "")
+                if evo_fallback > "2026-01-01 00:00:00":
+                    rt = evo_fallback
+            reset_time = str(rt or reset_time)
+        except Exception:
+            reset_time = "1970-01-01 00:00:00"
+        ledger_min_time = "2026-12-08 00:00:00"
+        if reset_time < ledger_min_time:
+            reset_time = ledger_min_time
+        valid_trades, _ = load_ledger_lifecycle_trades(
+            str(data_dir / "trading_ledger.json"), str(data_dir), False, reset_time,
+        )
+        valid_trades = [dict(item) for item in valid_trades if isinstance(item, dict)]
+        trades = valid_trades[:60]
+        # load_ledger_lifecycle_trades 内部已按 60 笔截断；总数与绩效用原始台账重新统计，
+        # 否则子账户超过 60 笔时截断披露与盈亏比都会失真
+        from astra_backend.time_utils import beijing_text as _bj_text
+        raw_ledger = _read_json_file(data_dir / "trading_ledger.json")
+        if isinstance(raw_ledger, list):
+            reset_text = _bj_text(reset_time)
+            lifecycle_rows = []
+            for r in raw_ledger:
+                if not isinstance(r, dict):
+                    continue
+                c_time = _bj_text(r.get("close_time"))
+                o_time = _bj_text(r.get("open_time"))
+                t_time = _bj_text(r.get("time"))
+                if (
+                    (c_time and c_time >= reset_text)
+                    or (o_time and o_time >= reset_text)
+                    or (t_time and t_time >= reset_text)
+                    or r.get("status") == "holding"
+                ):
+                    lifecycle_rows.append(r)
+        else:
+            lifecycle_rows = valid_trades
+        trades_total = len(lifecycle_rows)
+        closed = [t for t in lifecycle_rows if str(t.get("status") or "").lower() == "closed"]
+        if closed:
+            gross_win = sum(max(0.0, float(t.get("net_pnl") or 0.0)) for t in closed)
+            gross_loss = sum(abs(min(0.0, float(t.get("net_pnl") or 0.0))) for t in closed)
+            if gross_loss > 0:
+                profit_factor: float | None = round(gross_win / gross_loss, 2)
+            elif gross_win > 0:
+                profit_factor = 99.99
+            else:
+                profit_factor = None
+            performance = {
+                "profit_factor": profit_factor,
+                "closed_trades": len(closed),
+                "total_trades": trades_total,
+            }
+    except Exception:
+        trades, trades_total, performance = [], 0, {}
+    review: dict[str, Any] = {}
+    raw_review = _read_json_file(data_dir / "self_improvement_report.json")
+    if isinstance(raw_review, dict) and raw_review:
+        review = dict(raw_review)
+        review["ai_last_prompt"] = ai_last_prompt
+    # 心法记忆只读该账户目录下的镜像文件：主端 load_trading_memory_md 会优先读全局
+    # structured_trading_memory.json，直接复用会把主账户心法串到子账户视图
+    ai_memory_md = ""
+    memory_file = data_dir / "AI_TRADING_MEMORY.md"
+    if memory_file.is_file():
+        try:
+            ai_memory_md = memory_file.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            ai_memory_md = ""
+    return {
+        "ai_brain_history": history,
+        "factors": factors,
+        "logs": logs,
+        "ai_health": ai_health,
+        "ai_last_prompt": ai_last_prompt,
+        "trades": trades,
+        "trades_total": trades_total,
+        "performance": performance,
+        "review": review,
+        "ai_trading_memory_md": ai_memory_md,
+    }
 
 
 def account_environment(account_id: str, owner: str | int | None = None) -> Any:
@@ -97,6 +250,16 @@ def _empty_dashboard() -> dict[str, Any]:
         "positions": [],
         "positions_summary": {"total": 0, "long_count": 0, "short_count": 0, "total_upl": 0.0, "items": []},
         "pending_orders": [],
+        "ai_brain_history": [],
+        "factors": [],
+        "logs": [],
+        "ai_health": {},
+        "ai_last_prompt": "",
+        "trades": [],
+        "trades_total": 0,
+        "performance": {},
+        "review": {},
+        "ai_trading_memory_md": "",
         "ready": False,
         "identity": "",
         "error": "",
@@ -189,8 +352,11 @@ def account_dashboard(account: dict[str, Any], owner: str | int | None = None) -
             "environment": mode,
         }
 
+    fetched_at = snap.get("fetched_at", "")
+    local_context = _account_local_context(account_id, positions, fetched_at)
     return {
         **_empty_dashboard(),
+        **local_context,
         "account": account_summary,
         "positions": positions,
         "positions_summary": {
@@ -204,5 +370,5 @@ def account_dashboard(account: dict[str, Any], owner: str | int | None = None) -
         "ready": True,
         "identity": snap.get("identity", ""),
         "errors": errors,
-        "fetched_at": snap.get("fetched_at", ""),
+        "fetched_at": fetched_at,
     }

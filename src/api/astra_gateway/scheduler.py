@@ -4,6 +4,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import os
 import subprocess
 import sys
 from typing import Any
@@ -57,6 +58,54 @@ def backup_job_specs() -> tuple[JobSpec, ...]:
 
 def current_jobs() -> tuple[JobSpec, ...]:
     return (*JOBS, *backup_job_specs())
+
+
+def trader_targets() -> list[tuple[str, dict[str, str] | None]]:
+    """账户级作业本轮要拉起的账户清单：主账户 + 每个启用且允许托管的注册账户。
+
+    主账户沿用本进程环境（主数据目录 + 主凭证），用 ``None`` 表示不改 env；
+    注册账户注入 ``ASTRA_ACCOUNT_ID`` / ``ASTRA_DATA_DIR`` / ``ASTRA_EDITION``，
+    各自落到独立数据目录、独立凭证与独立进程锁，从而并行交易。
+    普通用户接入的账户默认不托管（``auto_trading=False``），不会被自动交易。
+    """
+    targets: list[tuple[str, dict[str, str] | None]] = [("main", None)]
+    try:
+        from astra_backend.trading_accounts import account_data_dir, is_auto_trading, list_accounts, runtime_overrides
+        accounts = list_accounts()
+    except Exception:
+        return targets
+    for account in accounts:
+        if not (account.get("enabled") and account.get("has_credentials")):
+            continue
+        if not is_auto_trading(account):
+            continue
+        account_id = str(account.get("id") or "")
+        if not account_id:
+            continue
+        try:
+            overrides = runtime_overrides(account_id)
+        except Exception:
+            continue
+        if not overrides:
+            continue
+        label = str(account.get("name") or account_id)
+        targets.append((label, {
+            "ASTRA_ACCOUNT_ID": account_id,
+            "ASTRA_DATA_DIR": str(account_data_dir(account_id)),
+            "ASTRA_EDITION": str(overrides["venue"]).upper(),
+        }))
+    return targets
+
+
+#: 需要按账户扇出运行（主账户 + 注册账户）的作业。
+ACCOUNT_FANOUT_JOBS = frozenset({
+    "trader",
+    "protection_watchdog",
+    "event_sentinel",
+    "self_improvement",
+})
+#: 资源/额度敏感的账户级作业，按账户顺序执行而不是并发，避免因子/记忆/LLM 叠加。
+SEQUENTIAL_FANOUT_JOBS = frozenset({"self_improvement"})
 
 
 def scheduler_snapshot(store: GatewayStore) -> dict[str, Any]:
@@ -136,23 +185,101 @@ class GatewayScheduler:
             return False
         return not last or last.date() != now.date() or last.strftime("%H:%M") != minute
 
-    def _execute(self, spec: JobSpec) -> None:
-        run_id = self.store.begin_job(spec.name)
+    @staticmethod
+    def _command(spec: JobSpec) -> list[str]:
+        command = [sys.executable, str(SCRIPTS / spec.script), *spec.args]
+        if spec.schedule_key.startswith("backup_job:"):
+            command.extend(["--job-id", spec.schedule_key.split(":", 1)[1]])
+        return command
+
+    def _run_account_target(self, spec: JobSpec, extra_env: dict[str, str]) -> tuple[int, str]:
+        """账户级子进程：拉起前复查账户仍可托管，并写 pid 文件供停用/删除时终止。"""
+        account_id = str(extra_env.get("ASTRA_ACCOUNT_ID") or "")
         try:
-            command = [sys.executable, str(SCRIPTS / spec.script), *spec.args]
-            if spec.schedule_key.startswith("backup_job:"):
-                command.extend(["--job-id", spec.schedule_key.split(":", 1)[1]])
+            from astra_backend.trading_accounts import get_account, is_auto_trading
+
+            account = get_account(account_id) if account_id else None
+        except Exception:
+            account = None
+        if not account or not account.get("enabled") or not is_auto_trading(account):
+            return 0, f"skipped: account {account_id} not eligible"
+        pid_path = Path(extra_env.get("ASTRA_DATA_DIR", "")) / f".job_{spec.name}.pid"
+        try:
+            pid_path.parent.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.Popen(
+                self._command(spec),
+                cwd=ROOT,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env={**os.environ, **extra_env},
+            )
+        except Exception as exc:
+            return 1, f"{type(exc).__name__}: {exc}"
+        try:
+            pid_path.write_text(str(proc.pid), encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            try:
+                stdout, stderr = proc.communicate(timeout=spec.timeout_seconds)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                return 124, f"timeout after {spec.timeout_seconds}s"
+            detail = stderr if proc.returncode else stdout
+            return proc.returncode, detail or ""
+        finally:
+            try:
+                pid_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _run_target(self, spec: JobSpec, extra_env: dict[str, str] | None) -> tuple[int, str]:
+        """按给定 env 覆盖跑一次作业，返回 (returncode, 日志尾部)。"""
+        if extra_env:
+            return self._run_account_target(spec, extra_env)
+        command = self._command(spec)
+        env = {**os.environ, **extra_env} if extra_env else None
+        try:
             result = subprocess.run(
                 command,
                 cwd=ROOT,
                 text=True,
                 capture_output=True,
                 timeout=spec.timeout_seconds,
+                env=env,
             )
-            detail = (result.stderr if result.returncode else result.stdout)[-2000:]
-            self.store.finish_job(run_id, result.returncode, detail)
+            detail = result.stderr if result.returncode else result.stdout
+            return result.returncode, detail
         except subprocess.TimeoutExpired as exc:
-            self.store.finish_job(run_id, 124, f"timeout after {spec.timeout_seconds}s: {exc}")
+            return 124, f"timeout after {spec.timeout_seconds}s: {exc}"
+        except Exception as exc:
+            return 1, f"{type(exc).__name__}: {exc}"
+
+    def _execute(self, spec: JobSpec) -> None:
+        run_id = self.store.begin_job(spec.name)
+        try:
+            if spec.name in ACCOUNT_FANOUT_JOBS:
+                targets = trader_targets()
+                if len(targets) == 1:
+                    code, detail = self._run_target(spec, targets[0][1])
+                    self.store.finish_job(run_id, code, detail[-2000:])
+                    return
+                if spec.name in SEQUENTIAL_FANOUT_JOBS:
+                    results = [(label, self._run_target(spec, extra)) for label, extra in targets]
+                else:
+                    with ThreadPoolExecutor(max_workers=len(targets), thread_name_prefix="astra-fanout") as pool:
+                        futures = [(label, pool.submit(self._run_target, spec, extra)) for label, extra in targets]
+                        results = [(label, future.result()) for label, future in futures]
+                failures = [code for _, (code, _) in results if code]
+                detail = " | ".join(
+                    f"[{label}] rc={code} {text.strip()[-500:]}" for label, (code, text) in results
+                )[-2000:]
+                self.store.finish_job(run_id, failures[0] if failures else 0, detail)
+                return
+            code, detail = self._run_target(spec, None)
+            self.store.finish_job(run_id, code, detail[-2000:])
         except Exception as exc:
             self.store.finish_job(run_id, 1, f"{type(exc).__name__}: {exc}")
 

@@ -29,7 +29,8 @@ except ImportError:
     standalone_settings = None
 
 WORKSPACE_DIR = PROJECT_ROOT
-DATA_DIR = os.path.join(WORKSPACE_DIR, "data")
+# 多账户：自进化产出的记忆/复盘/报告按 ASTRA_DATA_DIR 隔离到各账户目录。
+DATA_DIR = os.environ.get("ASTRA_DATA_DIR") or os.path.join(WORKSPACE_DIR, "data")
 LOGS_DIR = os.path.join(WORKSPACE_DIR, "logs")
 
 LEDGER_JSON_FILE = os.path.join(DATA_DIR, "trading_ledger.json")

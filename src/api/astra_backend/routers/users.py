@@ -50,6 +50,12 @@ def _notification_store() -> NotificationStore:
 def _user_auth():
     return deps.user_auth
 
+
+def _require_risk_ack(user: dict[str, Any]) -> None:
+    """绑定/改动交易账户前必须完成风险确认，避免未提示就接入实盘凭证。"""
+    if str(user.get("risk_accepted_version") or "") != str(RISK_DISCLOSURE_VERSION):
+        raise HTTPException(status_code=403, detail="请先阅读并确认风险提示后，才能管理交易账户")
+
 #: 单个普通用户最多绑定的交易所账户数（会员分层时可按套餐调整）。
 MAX_ACCOUNTS_PER_USER = 20
 
@@ -243,6 +249,7 @@ def user_create_trading_account(
     x_astra_user_session: str | None = Header(default=None, alias="X-Astra-User-Session"),
 ) -> dict[str, Any]:
     user = _user_session(x_astra_user_session)
+    _require_risk_ack(user)
     if len(list_accounts(owner=user["id"])) >= MAX_ACCOUNTS_PER_USER:
         raise HTTPException(status_code=409, detail=f"最多绑定 {MAX_ACCOUNTS_PER_USER} 个交易账户")
     try:
@@ -271,6 +278,7 @@ def user_update_trading_account(
     x_astra_user_session: str | None = Header(default=None, alias="X-Astra-User-Session"),
 ) -> dict[str, Any]:
     user = _user_session(x_astra_user_session)
+    _require_risk_ack(user)
     _own_account(account_id, user)
     try:
         account = update_account(
@@ -290,7 +298,7 @@ def user_delete_trading_account(
 ) -> dict[str, Any]:
     user = _user_session(x_astra_user_session)
     _own_account(account_id, user)
-    if not delete_account(account_id, owner=user["id"]):
+    if not delete_account(account_id, owner=user["id"], remove_data=True):
         raise HTTPException(status_code=404, detail="账户不存在")
     audit_record("user.trading_account.delete", "success", {"user": user["username"], "account_id": account_id})
     return {"deleted": True, "account_id": account_id}
@@ -386,6 +394,14 @@ def admin_set_member_enabled(
         user = _user_auth().set_enabled(user_id, payload.enabled)
     except UserAuthError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if payload.enabled is False:
+        # 停用用户后联动停用其名下交易账户，避免调度器继续按该账户自动交易。
+        for account in list_accounts(owner=user_id):
+            if account.get("enabled"):
+                try:
+                    update_account(account["id"], enabled=False, owner=user_id)
+                except TradingAccountError:
+                    pass
     audit_record("admin.member.enabled", "success", {
         "actor": actor["username"], "user_id": user_id, "enabled": payload.enabled,
     })

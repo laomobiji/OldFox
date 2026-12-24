@@ -79,22 +79,22 @@ class RegistryTests(_Sandbox):
         with self.assertRaises(TA.TradingAccountError):
             TA.delete_account("../escape")
 
-    def test_delete_removes_credentials_and_keeps_data_by_default(self):
+    def test_delete_removes_credentials_and_data_by_default(self):
         account = self._create()
         data_dir = TA.account_data_dir(account["id"])
         data_dir.mkdir(parents=True)
         (data_dir / "position_trackers.json").write_text("{}", encoding="utf-8")
         self.assertTrue(TA.delete_account(account["id"]))
         self.assertEqual(TA.load_credentials(account["id"])["api_key"], "")
-        self.assertTrue(data_dir.exists(), "默认只删账户，历史数据保留")
+        self.assertFalse(data_dir.exists(), "默认一并删除账户数据目录，避免遗留孤立数据")
         self.assertTrue(TA.delete_account(account["id"]) is False)
 
-    def test_delete_with_remove_data(self):
+    def test_delete_can_explicitly_keep_data(self):
         account = self._create()
         data_dir = TA.account_data_dir(account["id"])
         data_dir.mkdir(parents=True)
-        TA.delete_account(account["id"], remove_data=True)
-        self.assertFalse(data_dir.exists())
+        TA.delete_account(account["id"], remove_data=False)
+        self.assertTrue(data_dir.exists())
 
     def test_corrupt_secret_store_never_overwritten_on_update(self):
         account = self._create()
@@ -117,16 +117,23 @@ class RuntimeTests(_Sandbox):
         self.assertIsNone(TA.runtime_overrides(account["id"]))
         self.assertIsNone(TA.runtime_overrides("missing"))
 
-    def test_seed_copies_account_level_config_once(self):
+    def test_seed_does_not_copy_shared_configs(self):
         source = Path(os.environ["ASTRA_DATA_DIR"])
         source.mkdir(parents=True)
         (source / "instrument_pool.json").write_text(json.dumps({"instruments": ["BTC-USDT-SWAP"]}), encoding="utf-8")
         account = self._create(seed_data=True)
         target = TA.account_data_dir(account["id"]) / "instrument_pool.json"
-        self.assertTrue(target.exists())
-        target.write_text("{}", encoding="utf-8")
+        self.assertFalse(target.exists(), "标的池/风控等全局配置共享主目录，不再播种账户副本")
         TA.seed_account_data_dir(account["id"])
-        self.assertEqual(target.read_text(encoding="utf-8"), "{}", "已存在时不覆盖账户自己的配置")
+        self.assertFalse(target.exists())
+
+    def test_child_account_config_resolves_to_shared_main_dir(self):
+        from astra_backend.trading_settings import config_path, shared_data_dir
+        main_dir = Path(os.environ["ASTRA_DATA_DIR"])
+        child_dir = main_dir / "accounts" / "acc_child001"
+        with mock.patch.dict(os.environ, {"ASTRA_DATA_DIR": str(child_dir)}):
+            self.assertEqual(shared_data_dir().resolve(), main_dir.resolve())
+            self.assertEqual(config_path(main_dir).resolve(), (main_dir / "trading_settings.json").resolve())
 
 
 class SnapshotRouteTests(_Sandbox):

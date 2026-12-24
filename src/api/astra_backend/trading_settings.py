@@ -10,8 +10,26 @@ CONTROL_KEYS = frozenset({"ASTRA_ORDER_MODE", "ASTRA_TRADING_PAUSED"})
 
 
 def config_path(root: Path, *, use_data_dir: bool = True) -> Path:
-    data_dir = os.environ.get("ASTRA_DATA_DIR") if use_data_dir else None
-    return (Path(data_dir) if data_dir else root / "data") / "trading_settings.json"
+    # 交易全局配置（风控阈值等）只有主数据目录一份；子账户进程即使 ASTRA_DATA_DIR 指向
+    # accounts/<id>，也应读取主目录配置，避免与后台管理页写入的副本分叉。
+    base = shared_data_dir(root) if use_data_dir else root / "data"
+    return base / "trading_settings.json"
+
+
+def shared_data_dir(root: Path | None = None) -> Path:
+    """跨账户共享的主数据目录（策略库、因子/新闻快照、全局配置等）。
+
+    交易子进程的 ``ASTRA_DATA_DIR`` 指向 ``<主数据目录>/accounts/<id>``，
+    共享文件必须回溯一级到主数据目录；普通临时目录（如测试沙箱）保持原样。
+    """
+    base = (Path(root) if root is not None else Path(__file__).resolve().parents[1]) / "data"
+    override = os.environ.get("ASTRA_DATA_DIR", "").strip()
+    if not override:
+        return base
+    resolved = Path(override).expanduser().resolve()
+    if resolved.parent.name == "accounts":
+        return resolved.parent.parent
+    return resolved
 
 
 def read(path: Path) -> dict[str, str | None]:

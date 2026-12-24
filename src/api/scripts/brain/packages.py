@@ -39,7 +39,11 @@ QUANT_FACTOR_TIERS = (
 
 
 def _factor_snapshot_path() -> str:
-    data_dir = os.environ.get("ASTRA_DATA_DIR") or str(_PROJECT_ROOT / "data")
+    try:
+        from astra_backend.trading_settings import shared_data_dir
+        data_dir = str(shared_data_dir(_PROJECT_ROOT))
+    except Exception:
+        data_dir = os.environ.get("ASTRA_DATA_DIR") or str(_PROJECT_ROOT / "data")
     return os.path.join(data_dir, "factor_library_snapshot.json")
 
 

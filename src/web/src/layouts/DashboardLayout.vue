@@ -85,6 +85,8 @@ onMounted(() => {
   _syncNarrow(_mq);
   _mq.addEventListener('change', _syncNarrow);
   store.startPolling(3000);
+  // 所有页签共享账户切换上下文：布局层统一加载账户列表，刷新任意页签都能切换
+  store.loadAccounts();
 });
 onUnmounted(() => {
   _mq?.removeEventListener('change', _syncNarrow);
@@ -264,6 +266,35 @@ function go(path: string) {
         class="flex-1 min-w-0 overflow-x-clip outline-none"
       >
         <div class="mx-auto w-full max-w-[1440px] px-5 sm:px-8 pt-7 sm:pt-8 pb-24 md:pb-14">
+          <!-- 全局账户范围切换：所有页签共享当前账户上下文，子账户视图在页签间保持一致 -->
+          <div
+            v-if="store.accounts.length && !store.authRequired"
+            class="flex flex-wrap items-center gap-2.5 mb-4"
+          >
+            <label for="account-scope-switch" class="text-3xs font-mono text-[var(--ink-3)]">
+              {{ t('dash.matrix.accountView.label') }}
+            </label>
+            <select
+              id="account-scope-switch"
+              class="h-8 rounded-md border-0 px-2.5 text-xs font-medium cursor-pointer transition-colors focus:outline-none focus:ring-1 focus:ring-[var(--ds-color-border-input-focus)]"
+              style="background-color: var(--surface-2); color: var(--ink-1)"
+              :value="store.selectedAccountId"
+              :aria-label="t('dash.matrix.accountView.label')"
+              @change="store.selectAccount(($event.target as HTMLSelectElement).value)"
+            >
+              <option value="">{{ t('dash.matrix.accountView.primary') }}</option>
+              <option v-for="a in store.accounts" :key="a.id" :value="a.id">
+                {{ a.name }} · {{ a.venue.toUpperCase() }} · {{ a.environment === 'live' ? t('dash.matrix.accountView.live') : t('dash.matrix.accountView.demo') }}
+              </option>
+            </select>
+            <span v-if="store.accountContextLoading" class="text-3xs font-mono text-[var(--ink-3)]">
+              {{ t('dash.matrix.accountView.loading') }}
+            </span>
+            <span v-else-if="store.accountContextError" role="alert" class="text-3xs font-mono text-[var(--warn)]">
+              {{ store.accountContextError }}
+            </span>
+          </div>
+
           <!-- 陌生人的第一公里：只在读不到账户数据时出现，就绪即消失 -->
           <FirstRunGuide />
           <KeepAlive :max="5">

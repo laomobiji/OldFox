@@ -313,6 +313,9 @@ class UserRouterTests(_Sandbox):
         self.R = R
         self.alice = self.store.create_user("alice", "password123")
         self.bob = self.store.create_user("bob", "password123")
+        # 绑定交易账户前须完成风险确认（服务端强制，见 users._require_risk_ack）。
+        self.store.accept_risk(self.alice["id"])
+        self.alice = self.store.get_user(self.alice["id"])
 
     def test_admin_session_is_not_accepted_as_user_session(self):
         with self.assertRaises(Exception) as ctx:

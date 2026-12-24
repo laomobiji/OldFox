@@ -24,12 +24,12 @@ const store = useDashboardStore();
 const { t } = useI18n();
 
 const history = computed<any[]>(() => {
-  const h = (store.data as any)?.ai_brain_history;
+  const h = store.aiBrainHistory;
   return Array.isArray(h) ? [...h] : [];
 });
 
 /** AI 决策健康度 */
-const aiHealth = computed<any>(() => (store.data as any)?.ai_health || null);
+const aiHealth = computed<any>(() => store.aiHealth || null);
 const decisionAgeText = computed(() => {
   const s = aiHealth.value?.decision_age_seconds;
   if (s == null) return '--';

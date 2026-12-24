@@ -28,7 +28,7 @@ const store = useDashboardStore();
 const c = computed<Partial<DashboardDecisionCycle>>(() => {
   const selected = props.cycle;
   if (!selected) return {};
-  return store.data?.ai_brain_history?.find(row => row.time === selected.time && row.policy_hash === selected.policy_hash) ?? selected;
+  return store.aiBrainHistory.find(row => row.time === selected.time && row.policy_hash === selected.policy_hash) ?? selected;
 });
 
 function promptChars(row: any): number | null {

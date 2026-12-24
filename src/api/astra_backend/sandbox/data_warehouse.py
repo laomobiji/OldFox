@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = ROOT / "data"
+# 多账户：回测/预留金数据库随 ASTRA_DATA_DIR 隔离到各账户目录，避免跨账户串用。
+DATA_DIR = Path(os.environ.get("ASTRA_DATA_DIR") or str(ROOT / "data"))
 DEFAULT_DB_PATH = DATA_DIR / "candle_warehouse.db"
 
 

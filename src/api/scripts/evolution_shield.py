@@ -30,7 +30,8 @@ from scripts.evolution.lesson_health import (
 )
 
 WORKSPACE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = WORKSPACE_DIR / "data"
+# 多账户：结构化记忆按 ASTRA_DATA_DIR 隔离到各账户目录。
+DATA_DIR = Path(os.environ.get("ASTRA_DATA_DIR") or str(WORKSPACE_DIR / "data"))
 STRUCTURED_MEMORY_FILE = DATA_DIR / "structured_trading_memory.json"
 AI_MEMORY_MD_FILE = DATA_DIR / "AI_TRADING_MEMORY.md"
 

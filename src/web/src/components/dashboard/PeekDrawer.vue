@@ -14,7 +14,7 @@ const { peekOpen } = useUi();
 const { t } = useI18n();
 const store = useDashboardStore();
 
-const prompt = computed(() => store.data?.ai_last_prompt || '');
+const prompt = computed(() => store.aiLastPrompt || '');
 const chars = computed(() => prompt.value.length);
 const tokens = computed(() => Math.round(prompt.value.length / 2.6)); // 中英混合粗估
 </script>
@@ -36,7 +36,7 @@ const tokens = computed(() => Math.round(prompt.value.length / 2.6)); // 中英�
 
     <div v-if="prompt" class="mt-2 flex items-center justify-between text-xs" style="color: var(--ink-3)">
       <span>{{ t('dash.shell.peek.chars', undefined, { n: fmtNum(chars, 0) }) }} · {{ t('dash.shell.peek.tokens', undefined, { n: fmtNum(tokens, 0) }) }}</span>
-      <span>{{ t('dash.shell.peek.generatedAt', undefined, { t: fmtDateTime(store.data?.timestamp || '--') }) }}</span>
+      <span>{{ t('dash.shell.peek.generatedAt', undefined, { t: fmtDateTime(store.aiPromptTimestamp || '--') }) }}</span>
     </div>
   </BaseDrawer>
 </template>

@@ -9,10 +9,12 @@ from __future__ import annotations
 def update_factor_library_snapshot(*,
         WORKSPACE_DIR,
         os,
-        sys):
+        sys,
+        data_dir=None):
     try:
         import time as _time
-        snap_file = os.path.join(WORKSPACE_DIR, "data", "factor_library_snapshot.json")
+        shared_dir = data_dir or os.path.join(WORKSPACE_DIR, "data")
+        snap_file = os.path.join(shared_dir, "factor_library_snapshot.json")
         try:
             fresh_ttl = float(os.getenv("ASTRA_FACTOR_SNAPSHOT_FRESH_SECONDS", "180") or 180)
         except (TypeError, ValueError):
@@ -28,6 +30,11 @@ def update_factor_library_snapshot(*,
                 pass
         sys.path.append(os.path.join(WORKSPACE_DIR, "scripts"))
         import factor_library
+        # 子账户进程的因子快照是跨账户共享的主数据文件：把落盘目标对齐到共享目录，
+        # 避免 factor_library 按账户 ASTRA_DATA_DIR 写到 accounts/<id> 下造成副本分叉。
+        if hasattr(factor_library, "FACTOR_LIB_CACHE_FILE"):
+            factor_library.DATA_DIR = shared_dir
+            factor_library.FACTOR_LIB_CACHE_FILE = snap_file
         factor_library.update_factor_library()
     except Exception as e:
         print(f"[AI Brain Batch] Factor Library update warning: {e}")

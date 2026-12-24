@@ -10,6 +10,7 @@ export const zhShell = {
   updatedLabel: '更新',
   staleWarn: '数据超过 {n} 分钟未更新，链路可能异常',
   connLost: '与后端的连接中断，正在重试…',
+  connAuth: '未登录',
   settings: {
     title: '偏好设置',
     theme: '外观',
@@ -34,6 +35,9 @@ export const zhShell = {
   },
 
   gateLoading: '正在连接行情中枢…',
+  gateAuthTitle: '需要管理员登录',
+  gateAuthDesc: '实盘看板展示主账户真实持仓与决策数据，请使用管理员账号登录后查看。',
+  gateAuthAction: '前往管理员登录',
   gateFailedTitle: '行情数据加载失败',
   gateFailedDesc: '未能从后端取到数据，本页暂无可展示内容。',
   gateRetry: '重试',

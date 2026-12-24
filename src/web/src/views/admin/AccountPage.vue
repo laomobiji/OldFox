@@ -142,6 +142,7 @@ type SubAccount = {
   venue: string;
   environment: 'demo' | 'live';
   enabled: boolean;
+  auto_trading?: boolean;
   has_credentials: boolean;
   fingerprint?: string;
   data_dir?: string;
@@ -155,7 +156,7 @@ const formOpen = ref(false);
 const saving = ref(false);
 const testing = ref(false);
 const testResult = ref('');
-const form = ref({ name: '', venue: 'okx', environment: 'demo' as 'demo' | 'live', enabled: true, api_key: '', secret_key: '', passphrase: '' });
+const form = ref({ name: '', venue: 'okx', environment: 'demo' as 'demo' | 'live', enabled: true, auto_trading: true, api_key: '', secret_key: '', passphrase: '' });
 
 async function loadSubAccounts() {
   subsLoading.value = true;
@@ -177,6 +178,7 @@ function resetForm(account?: SubAccount) {
     venue: account?.venue ?? 'okx',
     environment: account?.environment ?? 'demo',
     enabled: account?.enabled ?? true,
+    auto_trading: account?.auto_trading ?? true,
     api_key: '',
     secret_key: '',
     passphrase: '',
@@ -223,6 +225,24 @@ async function toggleSubAccount(account: SubAccount) {
     await api(`/api/v1/admin/trading-accounts/${account.id}`, {
       method: 'PUT',
       body: JSON.stringify({ enabled: !account.enabled }),
+    });
+    await loadSubAccounts();
+  } catch (e: any) {
+    subsError.value = e?.message || String(e);
+  }
+}
+
+async function toggleAutoTrading(account: SubAccount) {
+  subsError.value = '';
+  if (!account.enabled && !account.auto_trading) {
+    subsError.value = t('admin.account.sub.autoNeedsEnabled');
+    return;
+  }
+  if (!account.auto_trading && !window.confirm(t('admin.account.sub.confirmAutoOn').replace('{name}', account.name))) return;
+  try {
+    await api(`/api/v1/admin/trading-accounts/${account.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ auto_trading: !account.auto_trading }),
     });
     await loadSubAccounts();
   } catch (e: any) {
@@ -310,6 +330,7 @@ onMounted(loadSubAccounts);
               <th scope="col">{{ t('admin.account.sub.venue') }}</th>
               <th scope="col">{{ t('admin.account.sub.env') }}</th>
               <th scope="col">{{ t('admin.account.sub.status') }}</th>
+              <th scope="col">{{ t('admin.account.sub.autoTrading') }}</th>
               <th scope="col">{{ t('admin.account.sub.credential') }}</th>
               <th scope="col" class="col-num">{{ t('admin.account.sub.actions') }}</th>
             </tr>
@@ -324,6 +345,11 @@ onMounted(loadSubAccounts);
                   <span :class="a.enabled ? 'up' : 'text-[var(--ink-3)]'">{{ a.enabled ? t('admin.account.sub.running') : t('admin.account.sub.paused') }}</span>
                 </button>
               </td>
+              <td>
+                <button type="button" class="link" @click="toggleAutoTrading(a)">
+                  <span :class="a.auto_trading ? 'up' : 'text-[var(--ink-3)]'">{{ a.auto_trading ? t('admin.account.sub.autoOn') : t('admin.account.sub.autoOff') }}</span>
+                </button>
+              </td>
               <td class="font-mono text-3xs">{{ a.has_credentials ? a.fingerprint : t('admin.account.sub.noCredential') }}</td>
               <td class="col-num whitespace-nowrap">
                 <button type="button" class="btn btn-quiet btn-sm" @click="openEdit(a)">{{ t('admin.account.sub.edit') }}</button>
@@ -335,7 +361,7 @@ onMounted(loadSubAccounts);
       </div>
 
       <div v-if="formOpen" class="mt-3 rounded-md border border-[var(--line-1)] p-3 space-y-2">
-        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2">
           <label class="text-3xs text-[var(--ink-3)]">{{ t('admin.account.sub.name') }}
             <input v-model="form.name" class="input w-full mt-0.5" type="text" />
           </label>
@@ -355,6 +381,12 @@ onMounted(loadSubAccounts);
             <select v-model="form.enabled" class="input w-full mt-0.5" :aria-label="t('admin.account.sub.status')">
               <option :value="true">{{ t('admin.account.sub.running') }}</option>
               <option :value="false">{{ t('admin.account.sub.paused') }}</option>
+            </select>
+          </label>
+          <label class="text-3xs text-[var(--ink-3)]">{{ t('admin.account.sub.autoTrading') }}
+            <select v-model="form.auto_trading" class="input w-full mt-0.5" :aria-label="t('admin.account.sub.autoTrading')">
+              <option :value="true">{{ t('admin.account.sub.autoOn') }}</option>
+              <option :value="false">{{ t('admin.account.sub.autoOff') }}</option>
             </select>
           </label>
         </div>

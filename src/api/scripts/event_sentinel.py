@@ -26,11 +26,16 @@ if str(ROOT / "scripts") not in sys.path:
 from astra_backend.file_locks import NonBlockingFileLock
 from scripts.trader.trigger_scanner import scan_factor_triggers
 
-DATA_DIR = ROOT / "data"
+DATA_DIR = Path(os.environ.get("ASTRA_DATA_DIR") or str(ROOT / "data"))
+_ACCOUNT_ID = str(os.environ.get("ASTRA_ACCOUNT_ID") or "").strip()
 SENTINEL_LOCK_FILE = DATA_DIR / ".event_sentinel.lock"
-TRADER_LOCK_FILE = DATA_DIR / ".ai_factor_trader.lock"
+TRADER_LOCK_FILE = DATA_DIR / f".ai_factor_trader{'.' + _ACCOUNT_ID if _ACCOUNT_ID else ''}.lock"
 SENTINEL_STATE_FILE = DATA_DIR / "event_sentinel_state.json"
-SNAPSHOT_FILE = DATA_DIR / "factor_library_snapshot.json"
+try:
+    from astra_backend.trading_settings import shared_data_dir as _shared_data_dir
+    SNAPSHOT_FILE = _shared_data_dir(ROOT) / "factor_library_snapshot.json"
+except Exception:
+    SNAPSHOT_FILE = DATA_DIR / "factor_library_snapshot.json"
 POSITION_TRACKER_FILE = DATA_DIR / "position_trackers.json"
 REVERSAL_WATCH_FILE = DATA_DIR / "reversal_watch.json"
 TRADER_SCRIPT = ROOT / "scripts" / "ai_factor_trader.py"

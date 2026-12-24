@@ -19,7 +19,7 @@ import { resolveEvolutionStatus } from '../../utils/evolutionStatus';
 const store = useDashboardStore();
 const { t } = useI18n();
 
-const review = computed<any>(() => (store.data as any)?.review || {});
+const review = computed<any>(() => store.review || {});
 
 const statusResolved = computed(() =>
   resolveEvolutionStatus(review.value.change_status, review.value.llm_error)
@@ -112,7 +112,7 @@ const rules = computed(() => {
   });
 });
 
-const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
+const md = computed(() => store.aiTradingMemoryMd || '');
 </script>
 
 <template>
