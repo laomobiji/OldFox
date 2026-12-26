@@ -5,19 +5,22 @@
 .dsh-card,
 .section {
   background-color: var(--ds-color-bg-surface-card);
-  border: 1px solid var(--ds-color-border-subtle);
+  background-image: var(--ds-surface-sheen);
+  border: 1px solid var(--ds-glass-border);
   border-radius: var(--r-card);
   box-shadow: var(--ds-shadow-card);
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 .card:hover {
   border-color: var(--ds-color-border-hover);
+  box-shadow: var(--ds-shadow-card-hover);
 }
 .dsh-card {
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 .dsh-card:hover {
   border-color: var(--ds-color-border-hover);
+  box-shadow: var(--ds-shadow-card-hover);
 }
 .card,
 .dsh-card {
@@ -27,7 +30,8 @@
 }
 .card-flat {
   background-color: var(--ds-color-bg-surface-card);
-  border: 1px solid var(--ds-color-border-subtle);
+  background-image: var(--ds-surface-sheen);
+  border: 1px solid var(--ds-glass-border);
   border-radius: var(--r-card);
 }
 
@@ -40,7 +44,7 @@
   flex-wrap: wrap;
   min-height: 40px;
   padding: var(--sp-4) var(--sp-7);
-  border-bottom: 1px solid var(--ds-color-border-default);
+  border-bottom: 1px solid var(--ds-glass-border);
   background-color: var(--ds-color-bg-surface-inset);
 }
 
@@ -84,7 +88,7 @@
 /* 嵌套子面板：平面发丝线容器，去除浮雕阴影 */
 .dsh-card-sub {
   background-color: var(--ds-color-bg-surface-inset);
-  border: 1px solid var(--ds-color-border-default);
+  border: 1px solid var(--ds-glass-border);
   border-radius: var(--r-ctl);
   transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
@@ -130,14 +134,14 @@
 .btn-primary {
   background-color: var(--ds-btn-primary-bg);
   border-color: var(--ds-btn-primary-bg);
-  color: var(--ds-btn-primary-text);
+  color: var(--ds-btn-primary-ink);
   font-weight: 600;
   box-shadow: none;
 }
 .btn-primary:hover:not(:disabled) {
-  background-color: var(--ds-btn-primary-hover-bg);
-  border-color: var(--ds-btn-primary-hover-bg);
-  color: var(--ds-btn-primary-text);
+  background-color: var(--ds-btn-primary-hover-fill);
+  border-color: var(--ds-btn-primary-hover-fill);
+  color: var(--ds-btn-primary-ink);
   box-shadow: none;
 }
 
@@ -696,12 +700,13 @@ textarea.input {
 
 /* 浮层面板：对话框 / 抽屉 / 下拉 / 通知 */
 .float-panel {
-  background-color: var(--ds-color-bg-overlay);
-  border: 1px solid var(--ds-color-border-default);
+  background-color: var(--ds-glass-bg-strong);
+  background-image: var(--ds-surface-sheen);
+  border: 1px solid var(--ds-glass-border);
   border-radius: var(--r-float);
   box-shadow: var(--shadow-float);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
 }
 /* 浮层内滚动区：独立滚动，滚动链不外溢到页面 */
 .scroll-y {
@@ -1063,6 +1068,7 @@ textarea.input {
 .aq-topbar {
   background-color: transparent;
   border-bottom: 1px solid transparent;
+  box-shadow: inset 0 1px 0 var(--ds-edge-highlight);
   color: var(--ink-1);
   transition:
     background-color var(--dur-base) var(--ease-out),
@@ -1071,16 +1077,26 @@ textarea.input {
 }
 .aq-topbar.is-scrolled {
   background-color: var(--surface-header-scrolled);
+  background-image: var(--ds-surface-sheen);
   border-bottom-color: var(--line-header-scrolled);
   -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
   backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
 }
 
-/* 移动端底栏：高不透明度磨砂底，避免滚动内容从标签栏透出 */
+/* 移动端底栏：水玻璃磨砂底 + 顶部微光边，避免滚动内容从标签栏透出 */
 .mobile-tabbar {
-  background-color: var(--surface-header);
-  border-color: var(--line-1);
+  background-color: var(--ds-glass-bg-strong);
+  background-image: var(--ds-surface-sheen);
+  border-color: var(--ds-glass-border);
+  box-shadow: inset 0 1px 0 var(--ds-edge-highlight);
   -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
   backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* 移动端抽屉：水玻璃磨砂与顶部微光边 */
+.dsh-drawer {
+  -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+  backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+  box-shadow: inset 0 1px 0 var(--ds-edge-highlight);
 }

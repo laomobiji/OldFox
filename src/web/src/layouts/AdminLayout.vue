@@ -363,7 +363,7 @@ watch(() => route.path, () => {
   min-height: 100svh;
   width: 100%;
   overflow: visible;
-  background-color: var(--ds-color-bg-page);
+  background-color: transparent;
   color: var(--ds-color-text-secondary);
 }
 /* 整页滚动：由 document 提供滚动条，滚轮停在任意区域（含侧边栏）都能滚动页面。
@@ -383,8 +383,9 @@ watch(() => route.path, () => {
   top: 0;
   align-self: flex-start;
   height: 100svh;
-  border-right: 1px solid var(--ds-color-border-default);
-  background-color: var(--ds-color-bg-surface-1);
+  border-right: 1px solid var(--ds-glass-border);
+  background-color: var(--ds-glass-bg);
+  box-shadow: inset 0 1px 0 var(--ds-edge-highlight);
   transition: width var(--dur-base) var(--ease-out);
 }
 .wb-rail.is-collapsed {
@@ -729,8 +730,11 @@ watch(() => route.path, () => {
   flex-direction: column;
   width: 268px;
   max-width: 82vw;
-  background-color: var(--ds-color-bg-surface-1);
-  border-right: 1px solid var(--ds-color-border-default);
+  background-color: var(--ds-glass-bg-strong);
+  border-right: 1px solid var(--ds-glass-border);
+  box-shadow: inset 0 1px 0 var(--ds-edge-highlight);
+  -webkit-backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
+  backdrop-filter: blur(var(--ds-blur-glass)) saturate(160%);
 }
 .wb-drawer-head {
   display: flex;

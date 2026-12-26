@@ -178,7 +178,7 @@ async function handleLogin() {
   justify-content: center;
   min-height: 100vh;
   padding: 24px;
-  background-color: var(--ds-color-bg-page);
+  background-color: transparent;
   overflow: hidden;
 }
 
@@ -289,8 +289,9 @@ async function handleLogin() {
   padding: var(--ds-space-6) var(--ds-space-5);
   border-radius: var(--r-card);
   background: var(--ds-color-bg-surface-card);
-  border: 1px solid var(--ds-color-border-default);
-  border-top: 2px solid var(--ds-color-brand);
+  background-image: var(--ds-surface-sheen);
+  border: 1px solid var(--ds-glass-border);
+  border-top: 1px solid var(--ds-color-brand);
   box-shadow: var(--shadow-card);
 }
 
@@ -439,7 +440,7 @@ async function handleLogin() {
   border-radius: var(--r-ctl);
   background: var(--ds-btn-primary-bg);
   border: 1px solid var(--ds-btn-primary-bg);
-  color: var(--ds-btn-primary-text);
+  color: var(--ds-btn-primary-ink);
   font-size: var(--text-base);
   font-weight: 600;
   cursor: pointer;
@@ -447,8 +448,9 @@ async function handleLogin() {
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 .auth-submit-btn:hover:not(:disabled) {
-  background: var(--ds-btn-primary-hover-bg);
-  border-color: var(--ds-btn-primary-hover-bg);
+  background: var(--ds-btn-primary-hover-fill);
+  border-color: var(--ds-btn-primary-hover-fill);
+  color: var(--ds-btn-primary-ink);
   box-shadow: none;
 }
 .auth-submit-btn:disabled {

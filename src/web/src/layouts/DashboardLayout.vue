@@ -108,7 +108,7 @@ function go(path: string) {
     <!-- 移动端抽屉导航（z-50 低于顶栏 z-60，避免展开后遮挡顶栏切换按钮） -->
     <aside
       id="dashboard-sidebar"
-      class="flex flex-col shrink-0 border-e transition-transform duration-200 z-50 select-none fixed inset-y-0 left-0 w-[var(--w-sidebar)] md:hidden"
+      class="dsh-drawer flex flex-col shrink-0 border-e transition-transform duration-200 z-50 select-none fixed inset-y-0 left-0 w-[var(--w-sidebar)] md:hidden"
       :class="mobileNavOpen ? 'translate-x-0' : '-translate-x-full'"
       style="background-color: var(--surface-sidebar); border-color: var(--line-2)"
     >

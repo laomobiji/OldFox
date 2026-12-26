@@ -866,7 +866,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background-color: var(--ds-color-bg-page);
+  background-color: transparent;
 }
 .ag-topbar {
   display: flex;
@@ -875,8 +875,8 @@ onBeforeUnmount(() => {
   gap: var(--ds-space-2);
   padding: var(--sp-3) var(--ds-space-4);
   min-height: 44px;
-  border-bottom: 1px solid var(--ds-color-border-subtle);
-  background-color: var(--ds-color-bg-surface-1);
+  border-bottom: 1px solid var(--ds-glass-border);
+  background-color: var(--ds-glass-bg);
   flex-wrap: wrap;
 }
 .ag-topbar-left {

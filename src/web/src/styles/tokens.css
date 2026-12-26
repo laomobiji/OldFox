@@ -125,8 +125,8 @@
   --ds-color-bg-surface-4: #27272a;
   --ds-color-bg-surface-5: #3f3f46;
   --ds-color-bg-overlay: rgba(10, 10, 11, 0.94);
-  --ds-color-bg-header-scrolled: rgba(10, 10, 11, 0.86);
-  --ds-color-border-header-scrolled: rgba(255, 255, 255, 0.07);
+  --ds-color-bg-header-scrolled: rgba(12, 12, 14, 0.78);
+  --ds-color-border-header-scrolled: rgba(255, 255, 255, 0.08);
   --ds-color-bg-surface-raised: #18181b;
   --ds-color-bg-hover: rgba(255, 255, 255, 0.04);
   --ds-color-bg-input: #0d0d10;
@@ -149,6 +149,9 @@
   --ds-btn-primary-bg: #ff5e2b;
   --ds-btn-primary-text: #ffffff;
   --ds-btn-primary-hover-bg: #ff7347;
+  /* 主按钮可访问墨色：深碳墨字在 #ff5e2b / #ff7347 上对比度 6.53 / 7.39，满足 AA 4.5:1 */
+  --ds-btn-primary-ink: #09090b;
+  --ds-btn-primary-hover-fill: var(--ds-btn-primary-hover-bg);
   --ds-btn-secondary-bg: rgba(255, 255, 255, 0.04);
   --ds-btn-secondary-text: #f4f4f5;
   --ds-btn-secondary-border: rgba(255, 255, 255, 0.09);
@@ -157,12 +160,21 @@
   --ds-btn-ghost-hover-bg: rgba(255, 255, 255, 0.05);
   --ds-btn-ghost-hover-border: rgba(255, 255, 255, 0.14);
 
-  --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --ds-shadow-card-hover: 0 2px 8px rgba(0, 0, 0, 0.45);
+  /* 深钛黑材质：主题变量统一、顶部一像素微光边、严禁霓虹发光 */
+  --ds-glass-bg: rgba(12, 12, 14, 0.74);
+  --ds-glass-bg-strong: rgba(12, 12, 14, 0.88);
+  --ds-glass-border: rgba(255, 255, 255, 0.08);
+  --ds-edge-highlight: rgba(255, 255, 255, 0.07);
+  --ds-bg-ambient: radial-gradient(42% 34% at 8% 0%, rgba(255, 94, 43, 0.05), transparent 72%),
+    radial-gradient(32% 26% at 94% 100%, rgba(120, 132, 150, 0.04), transparent 74%);
+  --ds-surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.028), transparent 40%);
+
+  --ds-shadow-card: inset 0 1px 0 var(--ds-edge-highlight);
+  --ds-shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.055);
   --ds-bg-gradient: none;
-  --ds-color-bg-sidebar: #0a0a0b;
-  --astra-shadow-float: 0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --astra-shadow-dialog: 0 20px 48px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --ds-color-bg-sidebar: var(--ds-glass-bg);
+  --astra-shadow-float: 0 12px 32px -18px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--ds-glass-border);
+  --astra-shadow-dialog: 0 20px 48px -24px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--ds-glass-border);
   --astra-overlay-scrim: rgba(0, 0, 0, 0.76);
 }
 
@@ -184,14 +196,23 @@
   --ds-color-bg-surface-4: #e4e4e7;
   --ds-color-bg-surface-5: #d4d4d8;
   --ds-color-bg-overlay: rgba(255, 255, 255, 0.94);
-  --ds-color-bg-header-scrolled: rgba(255, 255, 255, 0.92);
+  --ds-color-bg-header-scrolled: rgba(255, 255, 255, 0.78);
   --ds-color-border-header-scrolled: rgba(9, 9, 11, 0.06);
   --ds-color-bg-surface-raised: #ffffff;
   --ds-color-bg-hover: rgba(9, 9, 11, 0.04);
   --ds-color-bg-input: #ffffff;
   --ds-color-bg-input-hover: #fafafa;
   --ds-color-bg-code: rgba(9, 9, 11, 0.045);
-  --ds-color-bg-sidebar: #ffffff;
+
+  /* 苹果水玻璃材质：80% 通透画布、一像素折光细边、去掉脏黑重阴影 */
+  --ds-glass-bg: rgba(255, 255, 255, 0.76);
+  --ds-glass-bg-strong: rgba(255, 255, 255, 0.86);
+  --ds-glass-border: rgba(9, 9, 11, 0.07);
+  --ds-edge-highlight: rgba(255, 255, 255, 0.96);
+  --ds-bg-ambient: radial-gradient(44% 36% at 8% 0%, rgba(255, 94, 43, 0.075), transparent 72%),
+    radial-gradient(32% 26% at 94% 100%, rgba(88, 132, 255, 0.05), transparent 74%);
+  --ds-surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.72), transparent 42%);
+  --ds-color-bg-sidebar: var(--ds-glass-bg);
 
   --ds-color-border-subtle: #e4e4e7;
   --ds-color-border-default: rgba(9, 9, 11, 0.1);
@@ -209,6 +230,9 @@
   --ds-btn-primary-bg: #e04819;
   --ds-btn-primary-text: #ffffff;
   --ds-btn-primary-hover-bg: #c93d12;
+  /* 主按钮可访问墨色：深碳墨字在 #e04819 上 4.84:1；悬停提亮到 #f06a3e 为 6.48:1，满足 AA 4.5:1 */
+  --ds-btn-primary-ink: #09090b;
+  --ds-btn-primary-hover-fill: #f06a3e;
   --ds-btn-secondary-bg: #ffffff;
   --ds-btn-secondary-text: #09090b;
   --ds-btn-secondary-border: #d4d4d8;
@@ -217,11 +241,11 @@
   --ds-btn-ghost-hover-bg: rgba(9, 9, 11, 0.05);
   --ds-btn-ghost-hover-border: rgba(9, 9, 11, 0.12);
 
-  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04);
-  --ds-shadow-card-hover: 0 4px 12px rgba(9, 9, 11, 0.06);
+  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.025), inset 0 1px 0 var(--ds-edge-highlight);
+  --ds-shadow-card-hover: 0 2px 10px -6px rgba(9, 9, 11, 0.08), inset 0 1px 0 var(--ds-edge-highlight);
   --ds-bg-gradient: none;
-  --astra-shadow-float: 0 12px 32px -6px rgba(9, 9, 11, 0.1), 0 0 0 1px rgba(9, 9, 11, 0.08);
-  --astra-shadow-dialog: 0 20px 48px -10px rgba(9, 9, 11, 0.16), 0 0 0 1px rgba(9, 9, 11, 0.09);
+  --astra-shadow-float: 0 12px 32px -18px rgba(9, 9, 11, 0.14), 0 0 0 1px var(--ds-glass-border);
+  --astra-shadow-dialog: 0 20px 48px -24px rgba(9, 9, 11, 0.18), 0 0 0 1px var(--ds-glass-border);
   --astra-overlay-scrim: rgba(9, 9, 11, 0.35);
 }
 
@@ -322,16 +346,16 @@
 /* 5. 表面材质令牌 */
 :root,
 :root[data-theme='dark'] {
-  --ds-color-bg-surface-card: #111113;
-  --ds-color-bg-surface-inset: #0e0e11;
+  --ds-color-bg-surface-card: rgba(17, 17, 19, 0.8);
+  --ds-color-bg-surface-inset: rgba(14, 14, 17, 0.72);
   --grad-surface: none;
-  --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ds-shadow-card: inset 0 1px 0 var(--ds-edge-highlight);
 }
 :root[data-theme='light'] {
-  --ds-color-bg-surface-card: #ffffff;
-  --ds-color-bg-surface-inset: #fafafa;
+  --ds-color-bg-surface-card: rgba(255, 255, 255, 0.8);
+  --ds-color-bg-surface-inset: rgba(250, 250, 252, 0.72);
   --grad-surface: none;
-  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04);
+  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.025), inset 0 1px 0 var(--ds-edge-highlight);
 }
 
 /* 6. 兼容别名层（旧变量名 -> 标准令牌） */
