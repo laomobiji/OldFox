@@ -48,7 +48,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const loading = ref<boolean>(false)
   const isRefreshing = ref<boolean>(false)
   const error = ref<string | null>(null)
-  // 主账户看板仅管理员可见：未登录/会话失效时由 DataGate 展示登录引导而非真实数据
+  // 前台实盘看板对访客公开只读；后台管理接口仍需管理员会话
   const authRequired = ref<boolean>(false)
   const lastUpdated = ref<Date | null>(null)
   const isConnected = ref<boolean>(true)
@@ -243,39 +243,26 @@ export const useDashboardStore = defineStore('dashboard', () => {
   async function fetchDashboard(silent = false) {
     const auth = useAuthStore()
     if (!auth.token) auth.restoreSession()
-    if (!auth.token) {
-      // 未登录管理员：不请求也不保留主账户数据，交给 DataGate 显示登录引导
-      data.value = null
-      lastUpdated.value = null
-      authRequired.value = true
-      error.value = null
-      isConnected.value = false
-      loading.value = false
-      isRefreshing.value = false
-      return
-    }
     if (_inflight && silent) return
     _inflight = true
     const mySeq = ++_seq
     if (!silent) {
       isRefreshing.value = true
     }
-    try {
-      const resp = await fetch(`/api/all?_t=${Date.now()}`, {
+    const request = (session?: string) =>
+      fetch(`/api/all?_t=${Date.now()}`, {
         headers: {
           'Accept-Encoding': 'gzip, deflate, br',
-          'X-Astra-Session': auth.token,
+          ...(session ? { 'X-Astra-Session': session } : {}),
         },
       })
-      if (resp.status === 401 || resp.status === 403) {
+    try {
+      let resp = await request(auth.token || undefined)
+      if ((resp.status === 401 || resp.status === 403) && auth.token) {
+        // 管理员会话失效时退回访客只读视图，不阻断前台看板
         auth.logout()
-        data.value = null
-        lastUpdated.value = null
-        authRequired.value = true
-        error.value = null
-        isConnected.value = false
         if (selectedAccountId.value) selectAccount('')
-        return
+        resp = await request()
       }
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}: ${resp.statusText}`)
@@ -288,7 +275,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
       lastUpdated.value = new Date()
       isConnected.value = true
       error.value = null
-      if (selectedAccountId.value) void fetchAccountOverlay(false)
+      if (selectedAccountId.value && auth.token) void fetchAccountOverlay(false)
     } catch (err: any) {
       if (mySeq < _lastAppliedSeq) return
       console.error('[DashboardStore] fetch failed:', err)
@@ -346,14 +333,19 @@ export const useDashboardStore = defineStore('dashboard', () => {
     }, delay)
   }
 
-  /** 读取可切换的子账户列表；未登录 / 无权限时静默隐藏切换器，不影响主看板 */
+  /** 读取可切换的子账户列表；访客或未登录管理员静默隐藏切换器，不影响公开看板 */
   async function loadAccounts() {
-    if (_accountsInflight) return
-    _accountsInflight = true
-    _clearAccountsRetry()
     const auth = useAuthStore()
     // 前台看板路由是公开路由，路由守卫不会恢复管理员会话；直接打开/刷新页面时需自行恢复，否则请求不带会话头必然 401
     if (!auth.token) auth.restoreSession()
+    if (!auth.token) {
+      accounts.value = []
+      accountsLoaded.value = true
+      return
+    }
+    if (_accountsInflight) return
+    _accountsInflight = true
+    _clearAccountsRetry()
     let ok = false
     let retryable = false
     try {

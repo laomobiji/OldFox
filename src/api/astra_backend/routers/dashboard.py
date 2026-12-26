@@ -30,15 +30,12 @@ _CANDLES_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 @router.get("/api/all")
 async def get_all_data(
     full: bool = Query(False, description="返回完整载荷（含全部历史明细/台账/日志）"),
-    x_astra_admin_token: str | None = Header(default=None),
-    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ):
     """默认瘦身载荷（体积约为完整版的 1/2），省略项见响应里的 `_meta.omitted`。
 
     需要旧版逐字节一致的行为时用 `?full=1`；历史明细走 `/api/v1/cache/brain-history`。
-    主账户数据仅管理员可见，匿名访客返回 401。
+    主账户看板数据对访客公开只读；后台管理相关接口仍需管理员登录。
     """
-    require_admin_header(x_astra_admin_token, x_astra_session)
     return await dash_app.get_all_data(full=full)
 
 
@@ -79,11 +76,10 @@ def public_ledger(
     x_astra_admin_token: str | None = Header(default=None),
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict[str, Any]:
-    """全量台账接口：供后台台账视图读取完整生命周期历史记录（突破常规仪表盘 60 笔切片限制）。
+    """全量台账接口：供前台台账视图读取完整生命周期历史记录（突破常规仪表盘 60 笔切片限制）。
 
-    含主账户或指定子账户（``account_id``）的真实成交数据，仅管理员可访问。
+    主账户台账对访客公开只读；指定子账户（``account_id``）的数据仅管理员可访问。
     """
-    require_admin_header(x_astra_admin_token, x_astra_session)
     from astra_backend.dashboard_payload.ledger_view import (
         load_ledger_lifecycle_trades,
         load_signal_journal_by_inst,
@@ -96,6 +92,7 @@ def public_ledger(
 
     account_id = str(account_id or "").strip()
     if account_id:
+        require_admin_header(x_astra_admin_token, x_astra_session)
         from astra_backend.trading_accounts import account_data_dir, get_account
 
         if get_account(account_id) is None:

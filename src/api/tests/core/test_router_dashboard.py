@@ -66,7 +66,8 @@ class ThinShellTests(_Base):
         impl = mock.AsyncMock(return_value={"ok": 1})
         self._start(mock.patch.object(A.dash_app, "get_all_data", impl))
         self.assertEqual(_run(A.get_all_data(full=True)), {"ok": 1})
-        self.admin.assert_called_once()
+        # 主账户实盘看板对访客公开只读，不再要求管理员会话
+        self.admin.assert_not_called()
         impl.assert_awaited_once_with(full=True)
 
     def test_overview_is_a_thin_async_shell(self):
