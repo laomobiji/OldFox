@@ -146,6 +146,7 @@ type SubAccount = {
   has_credentials: boolean;
   fingerprint?: string;
   data_dir?: string;
+  balance?: { total_eq?: number | null; avail_eq?: number | null; cash_bal?: number | null; upl?: number | null };
 };
 
 const subAccounts = ref<SubAccount[]>([]);
@@ -162,7 +163,7 @@ async function loadSubAccounts() {
   subsLoading.value = true;
   subsError.value = '';
   try {
-    const res = await api('/api/v1/admin/trading-accounts');
+    const res = await api('/api/v1/admin/trading-accounts?include_balance=1');
     subAccounts.value = Array.isArray(res.accounts) ? res.accounts : [];
   } catch (e: any) {
     subsError.value = e?.message || String(e);
@@ -332,6 +333,7 @@ onMounted(loadSubAccounts);
               <th scope="col">{{ t('admin.account.sub.status') }}</th>
               <th scope="col">{{ t('admin.account.sub.autoTrading') }}</th>
               <th scope="col">{{ t('admin.account.sub.credential') }}</th>
+              <th scope="col" class="col-num">{{ t('admin.account.sub.balance') }}</th>
               <th scope="col" class="col-num">{{ t('admin.account.sub.actions') }}</th>
             </tr>
           </thead>
@@ -351,6 +353,9 @@ onMounted(loadSubAccounts);
                 </button>
               </td>
               <td class="font-mono text-3xs">{{ a.has_credentials ? a.fingerprint : t('admin.account.sub.noCredential') }}</td>
+              <td class="col-num font-mono whitespace-nowrap">
+                {{ num(a.balance?.total_eq) === null ? '--' : fmtU(a.balance?.total_eq) }}
+              </td>
               <td class="col-num whitespace-nowrap">
                 <button type="button" class="btn btn-quiet btn-sm" @click="openEdit(a)">{{ t('admin.account.sub.edit') }}</button>
                 <button type="button" class="btn btn-quiet btn-sm ml-1 down" @click="removeSubAccount(a)">{{ t('admin.account.sub.remove') }}</button>

@@ -39,6 +39,7 @@ export const zhAdminAccount = {
     autoNeedsEnabled: '请先启用该账户，再开启自动交易',
     confirmAutoOn: '确定开启 {name} 的自动交易？调度器将按该账户凭证自动下单。',
     credential: '凭证指纹',
+    balance: '账户余额',
     actions: '操作',
     running: '运行中',
     paused: '已暂停',

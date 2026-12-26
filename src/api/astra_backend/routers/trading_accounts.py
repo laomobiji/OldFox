@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Header, HTTPException
+from concurrent.futures import ThreadPoolExecutor
+
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel
 
 from astra_backend.audit import record as audit_record
@@ -62,9 +64,21 @@ def _raise(exc: TradingAccountError) -> None:
 
 
 @router.get("/api/v1/admin/trading-accounts")
-def admin_list_trading_accounts(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict[str, Any]:
+def admin_list_trading_accounts(
+    include_balance: bool = Query(default=False),
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
     require_admin_header(x_astra_session=x_astra_session)
-    return {"accounts": list_accounts()}
+    accounts = list_accounts()
+    if include_balance and accounts:
+        from astra_backend.trading_snapshot import account_balance_summary
+
+        def _with_balance(acc: dict[str, Any]) -> dict[str, Any]:
+            return {**acc, "balance": account_balance_summary(acc)}
+
+        with ThreadPoolExecutor(max_workers=min(4, len(accounts))) as pool:
+            accounts = list(pool.map(_with_balance, accounts))
+    return {"accounts": accounts}
 
 
 @router.post("/api/v1/admin/trading-accounts")

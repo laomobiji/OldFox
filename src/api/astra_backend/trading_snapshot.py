@@ -244,6 +244,33 @@ def _usdt_balance_summary(balances: Any) -> dict[str, float] | None:
     return None
 
 
+_BALANCE_SUMMARY_TTL_SECONDS = 15.0
+_BALANCE_SUMMARY_CACHE: dict[str, tuple[float, dict[str, float] | None]] = {}
+
+
+def account_balance_summary(account: dict[str, Any], owner: str | int | None = None) -> dict[str, float]:
+    """轻量读取账户 USDT 余额摘要（仅 balances 一段），带短 TTL 缓存避免列表刷新频繁打交易所。
+
+    失败或无凭证时返回空字典，由前端显示 ``--``，绝不以 0 冒充未知。
+    """
+    from scripts import okx_rest
+
+    account_id = str(account.get("id") or "")
+    now = time.time()
+    cached = _BALANCE_SUMMARY_CACHE.get(account_id)
+    if cached and (now - cached[0]) < _BALANCE_SUMMARY_TTL_SECONDS:
+        return dict(cached[1]) if cached[1] else {}
+    env = account_environment(account_id, owner)
+    summary: dict[str, float] | None = None
+    if env is not None:
+        try:
+            summary = _usdt_balance_summary(okx_rest.balances(env=env))
+        except Exception:
+            summary = None
+    _BALANCE_SUMMARY_CACHE[account_id] = (now, summary)
+    return dict(summary) if summary else {}
+
+
 def _empty_dashboard() -> dict[str, Any]:
     return {
         "account": {},

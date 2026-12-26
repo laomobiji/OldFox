@@ -39,6 +39,7 @@ export const enAdminAccount = {
     autoNeedsEnabled: 'Enable this account before turning on auto trading',
     confirmAutoOn: 'Enable auto trading for {name}? The scheduler will place orders using this account\'s credentials.',
     credential: 'Credential fingerprint',
+    balance: 'Account balance',
     actions: 'Actions',
     running: 'Running',
     paused: 'Paused',
