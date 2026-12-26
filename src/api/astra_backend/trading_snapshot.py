@@ -55,8 +55,13 @@ def _account_local_context(account_id: str, positions: list[dict[str, Any]], fet
     except Exception:
         factors = []
     logs: list[str] = []
-    log_file = _API_ROOT / "logs" / f"ai_factor_trader.{account_id}.log"
-    if log_file.exists():
+    log_candidates = [
+        _API_ROOT / "logs" / f"copy_trader.{account_id}.log",
+        _API_ROOT / "logs" / f"ai_factor_trader.{account_id}.log",
+    ]
+    existing_logs = [path for path in log_candidates if path.exists()]
+    log_file = max(existing_logs, key=lambda path: path.stat().st_mtime) if existing_logs else None
+    if log_file is not None:
         try:
             logs = log_file.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
         except Exception:

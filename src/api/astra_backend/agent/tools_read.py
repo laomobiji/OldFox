@@ -1085,7 +1085,6 @@ def build_proactive_insights() -> Dict[str, Any]:
         })
 
     total_slots = int(funnel_res.get("total_decision_slots") or 0)
-    action_counts = funnel_res.get("action_counts") or {}
     opened_signals = int(funnel_res.get("opened_signals") or 0)
     omitted_pct = float(funnel_res.get("omitted_rate_pct") or 0.0)
 

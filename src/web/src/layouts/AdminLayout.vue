@@ -25,7 +25,7 @@ import { useLocalStorage } from '../composables/useLocalStorage';
 import { useUpdateNotice } from '../composables/useUpdateNotice';
 import { useApi } from '../composables/useApi';
 import { useRouteFocus } from '../composables/useRouteFocus';
-import { adminGroups } from '../config/nav';
+import { adminGroupsFor } from '../config/nav';
 import { editionState } from '../config/edition';
 import { APP_NAME, APP_NAME_EN, APP_VERSION, OFFICIAL_REPO } from '../config/version';
 import { trackEvent } from '../utils/analytics';
@@ -51,10 +51,11 @@ function syncAdminScroll() {
   adminScrolled.value = window.scrollY > 0;
 }
 
+const navGroups = computed(() => adminGroupsFor(auth.isSuperadmin));
 const currentKey = computed(() => (route.name as string) || 'admin-agent');
 const isImmersiveAgent = computed(() => route.path === '/admin/agent');
 const currentMeta = computed(() => {
-  for (const g of adminGroups) {
+  for (const g of navGroups.value) {
     const hit = g.items.find((i) => i.key === currentKey.value);
     if (hit) return { group: g, item: hit };
   }
@@ -100,7 +101,7 @@ onMounted(() => {
   window.addEventListener('astra:control-plane-changed', onControlPlaneChanged);
   window.addEventListener('scroll', syncAdminScroll, { passive: true });
   const prefetch = () =>
-    adminGroups
+    adminGroupsFor(auth.isSuperadmin)
       .flatMap((g) => g.items)
       .forEach((i) => {
         if (i.component) import(`../views/admin/${i.component}.vue`).catch(() => {});
@@ -146,8 +147,8 @@ watch(() => route.path, () => {
         </button>
       </div>
 
-      <nav class="wb-nav scroll-area">
-        <div v-for="g in adminGroups" :key="g.key" class="wb-group">
+      <nav class="wb-nav scroll-area" :aria-label="t('admin.shell.brand')">
+        <div v-for="g in navGroups" :key="g.key" class="wb-group">
           <div v-if="!collapsed" class="wb-group-label">{{ t(g.labelKey) }}</div>
           <div v-else class="wb-group-sep" />
           <button
@@ -255,7 +256,7 @@ watch(() => route.path, () => {
           </button>
 
           <button
-            v-if="updateAvailable"
+            v-if="updateAvailable && auth.isSuperadmin"
             type="button"
             class="badge badge-warn wb-update-pill"
             :title="t('dash.shell.updateTooltip', undefined, { n: behindCount })"
@@ -329,8 +330,8 @@ watch(() => route.path, () => {
             <X :size="15" />
           </button>
         </div>
-        <nav class="wb-nav scroll-area">
-          <div v-for="g in adminGroups" :key="g.key" class="wb-group">
+        <nav class="wb-nav scroll-area" :aria-label="t('admin.shell.brand')">
+          <div v-for="g in navGroups" :key="g.key" class="wb-group">
             <div class="wb-group-label">{{ t(g.labelKey) }}</div>
             <button
               v-for="item in g.items"

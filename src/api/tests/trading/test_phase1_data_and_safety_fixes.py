@@ -268,6 +268,32 @@ class SafetyExecutionAndJoinTests(unittest.TestCase):
         self.assertEqual(st["active_pos_count"], 0)
         self.assertIsNone(factors[0]["position"])
 
+    def test_refresh_account_state_counts_pending_price_orders(self):
+        """回归：refresh 路径曾引用不存在的 `okx_rest`，NameError 被 except 吞掉，
+        价格委托从未计入在途集合，导致同一标的可能被重复挂单。"""
+        from scripts.trader.cycle_stages import refresh_cycle_account_state
+
+        st = refresh_cycle_account_state(
+            query_balance=lambda: [{"details": [{"ccy": "USDT", "availBal": "900.0"}]}],
+            query_positions=lambda: (True, [], None),
+            pending_orders_fn=lambda: [],
+            pending_price_orders_fn=lambda: [
+                {"instId": "ETH_USDT", "state": "live", "posSide": "long"}
+            ],
+        )
+        self.assertTrue(st["ok"])
+        self.assertIn("ETH_USDT", st["pending_inst_ids"])
+        self.assertEqual(st["reserved_long_count"], 1)
+
+        # 未传该通道时保持 fail-soft：不报错、不虚构在途单
+        st_absent = refresh_cycle_account_state(
+            query_balance=lambda: [{"details": [{"ccy": "USDT", "availBal": "900.0"}]}],
+            query_positions=lambda: (True, [], None),
+            pending_orders_fn=lambda: [],
+        )
+        self.assertTrue(st_absent["ok"])
+        self.assertEqual(st_absent["pending_inst_ids"], set())
+
     def test_risk_gate_uses_ct_val_and_notional(self):
         from astra_backend.execution.risk_gates import check_total_exposure
 

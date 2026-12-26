@@ -13,7 +13,33 @@ extend-exclude = [".venv", "__pycache__", "data", "logs", "backups"]
 # Enabling it now would require a repo-wide formatting/re-export rewrite that is
 # explicitly out of scope for the CI task. The rule families listed there are
 # deferred with measured counts and a follow-up plan -- not silently ignored.
-select = ["E9", "F63", "F7", "F82"]
+#
+# Ratchet phase 2（2026-12-26）：把「当前零命中、且一旦命中就是真 bug」的规则族
+# 挂进闸门，锁死不再回退。这批不是风格规则，是缺陷规则：
+#   E711/E712     与 None / True / False 用 == 比较（永远恒真/恒假）
+#   E713/E714     `not x in y` / `not x is y` 的优先级陷阱
+#   E721          type() 与类型对象比较
+#   E722          bare except（会吞掉 KeyboardInterrupt）
+#   F601/F602     dict 字面量重复键（后值静默覆盖前值）
+#   F621/F622     星号解包进赋值/比较
+#   F631/F632/F633  assert/except 里的非预期表达式
+#   F811          同名重定义（import 被后面一行静默覆盖）——本轮修掉 4 处
+#   F821          未定义名（本轮修掉 1 处真 bug：cycle_stages.py 的 okx_rest）
+#   F823          局部变量先用后赋值
+#   F841          赋值后从未使用——core 侧 5 处已清，tests/scripts 遗留豁免
+#   F541          无占位符的 f-string——core 侧已清
+#   W605          非法转义序列（正则/路径里最常见的静默 bug）
+#
+# 仍延后（实测计数，2026-12-26）：E501 行超长 11626、E402 模块级 import 不在顶部 285、
+# F401 未使用导入 342（其中 core 侧多为兼容门面的**有意再导出**，直接 --fix 会
+# 破坏对外 API）、E701 单行多语句 83 + E702 分号多语句 79、W291 行尾空白 11 +
+# W293 空行带空白 42。
+select = [
+  "E9", "F63", "F7", "F82",
+  "E711", "E712", "E713", "E714", "E721", "E722",
+  "F601", "F602", "F621", "F622", "F631", "F632", "F633",
+  "F811", "F821", "F823", "F841", "F541", "W605",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # `construct_full_market_prompt` resolves facade globals lazily through
@@ -21,3 +47,7 @@ select = ["E9", "F63", "F7", "F82"]
 # exec'd by the isolated prompt-rendering tests. The names are deliberately not
 # module globals; F821 would otherwise flag the fallback lambdas (10 sites).
 "scripts/brain/prompt.py" = ["F821"]
+# 遗留区豁免：core（astra_backend/）已清零，测试与脚本里的历史残留按批次清理，
+# 不为了打开闸门做一次性大改（F841 44 处 / F811 13 处 / F541 6 处）。
+"tests/**" = ["F841", "F811", "F541"]
+"scripts/**" = ["F841", "F811", "F541"]

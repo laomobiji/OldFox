@@ -18,6 +18,28 @@ export const zhUser = {
   center: {
     title: '个人账户中心',
     logout: '退出用户账户',
+    overviewHint: '管理你的交易账户、通知、设备会话与安全设置。',
+    statAccounts: '交易账户',
+    statNotices: '通知',
+    statSessions: '设备会话',
+    statRisk: '风险确认',
+    riskDone: '已确认',
+    riskPending: '待确认',
+    quickLinksTitle: '常用入口',
+
+    profileUsername: '用户名',
+    profileEmail: '邮箱',
+    profileUserId: '用户 ID',
+    profileStatus: '账户状态',
+    profileActive: '正常',
+    profileDisabled: '已停用',
+    profileCreatedAt: '注册时间',
+    profileLastLogin: '最近登录',
+    profileRiskVersion: '风险披露版本',
+    profileNotSet: '未设置',
+
+    unread: '未读',
+    read: '已读',
 
     riskTitle: '风险披露确认',
     riskBody:

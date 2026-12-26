@@ -259,7 +259,7 @@ class UserAuthStore:
         now_epoch = int(time.time())
         with self.connect() as connection:
             row = connection.execute(
-                f"""SELECT u.id,u.username,u.email,u.enabled,u.risk_accepted_version,u.risk_accepted_at,
+                """SELECT u.id,u.username,u.email,u.enabled,u.risk_accepted_version,u.risk_accepted_at,
                           u.created_at,u.updated_at,u.last_login_at,s.id session_id,s.expires_at
                    FROM user_sessions s JOIN users u ON u.id=s.user_id
                    WHERE s.token_hash=? AND s.expires_at>? AND u.enabled=1""",

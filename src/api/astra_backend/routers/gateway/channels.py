@@ -22,7 +22,6 @@ router = APIRouter(tags=["gateway"])
 @router.put("/api/v1/admin/channels/{channel}/toggle")
 def toggle_channel(channel: str, payload: ChannelToggleRequest, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"), x_astra_admin_token: str | None = Header(default=None)) -> dict[str, Any]:
     """通知频道开关（支持在切换启用状态时一并保存凭证）。"""
-    from astra_gateway.secrets import save_secrets
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
     keys = {

@@ -1,5 +1,6 @@
 /* 样式入口：components/compat 必须在 utilities 之前入层，避免覆盖响应式工具类 */
 @import 'tailwindcss';
+@import './fonts.css';
 @import './tokens.css';
 @import './base.css' layer(base);
 @import './components.css' layer(components);
@@ -40,4 +41,13 @@
 @theme inline {
   --leading-body: var(--leading-body);
   --leading-dense: var(--leading-dense);
+}
+
+/* 字体工具类对齐设计令牌：
+   Tailwind 默认 --font-mono 是自己的 Consolas/Menlo 栈，会让 254 处 font-mono
+   绕过 JetBrains Mono；--font-sans 同理会让 8 处 font-sans 绕过 Inter。
+   这里改成引用运行时令牌，工具类与 var(--ds-font-*) 走同一套字体。 */
+@theme inline {
+  --font-sans: var(--ds-font-body);
+  --font-mono: var(--ds-font-mono);
 }

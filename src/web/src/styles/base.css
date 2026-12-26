@@ -22,6 +22,9 @@ body {
   font-size: var(--text-base);
   line-height: var(--leading-body);
   font-feature-settings: 'tnum' 1;
+  /* 与上面 tnum 同义但可继承、可被 font-variant 系列工具类组合，
+     双写是为了兜住 UA 对表单控件 `font` 简写重置的情况（见下方 input 规则） */
+  font-variant-numeric: tabular-nums;
   text-wrap: pretty;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -68,6 +71,10 @@ input,
 select,
 textarea {
   font-family: inherit;
+  /* UA 样式表用 `font` 简写初始化表单控件，会顺带把 tnum 重置为 normal，
+     导致输入框里的价格/数量变成比例数字并随输入左右抖动 */
+  font-feature-settings: inherit;
+  font-variant-numeric: inherit;
 }
 
 /* 数字等宽基线 */

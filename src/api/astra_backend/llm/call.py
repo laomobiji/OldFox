@@ -581,7 +581,7 @@ def test_llm_connection(reload_config: Callable[[], Dict[str, Any]],
         if status_code == 401:
             rec = "API Key 认证失败，请检查密钥是否正确或是否已过期"
         elif status_code == 404:
-            rec = f"端点未找到 (404)，请检查 API 格式协议是否选对（如 Anthropic 需选 Claude Messages，OpenAI 选 Chat 或 Responses），以及 Base URL 路径是否正确"
+            rec = "端点未找到 (404)，请检查 API 格式协议是否选对（如 Anthropic 需选 Claude Messages，OpenAI 选 Chat 或 Responses），以及 Base URL 路径是否正确"
         elif status_code == 429:
             rec = "请求频次超限或账户配额/余额不足 (429 Rate Limit)"
         elif status_code in (500, 502, 503):

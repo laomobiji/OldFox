@@ -1,0 +1,130 @@
+name: Nightly full suite
+
+# 为什么需要这个 workflow：
+# `ci.yml` 的 backend-tests 是一份**手写白名单**（约 30 个目标），因为仓库里仍有
+# 历史失败用例（2026-12-26 实测：tests/core + tests/trading + tests/risk +
+# tests/backtest 共 205 failed / 3813 passed）。PR 门禁只能守住已知绿区，
+# 于是「白名单之外 349 个测试文件」长期无人执行 —— 真正的回归会在无人看的地方堆积。
+#
+# 这个 job 不做门禁，只做**发现**：每晚把 tests/ 全量跑一遍，失败落到
+# junit 报告 + job summary 里。它允许红，红本身就是产出（昨天绿、今天红 = 有东西坏了）。
+
+on:
+  schedule:
+    # 02:00 Asia/Shanghai（= 18:00 UTC 前一天）
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+    inputs:
+      maxfail:
+        description: "最多记录多少个失败后停止（0 = 不在失败处停止）"
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-full-suite
+  cancel-in-progress: false
+
+jobs:
+  full-backend-suite:
+    name: Full backend test suite (discovery, non-gating)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ASTRA_TESTING: "1"
+      MAXFAIL: ${{ github.event.inputs.maxfail || '0' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # 提取基线测试会 `git show <历史 commit>`，浅克隆会让它们全红。
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            src/api/requirements.txt
+            src/api/requirements-dev.txt
+
+      # 跨栈检查（tests/ui、tests/extraction）会 spawn `node`；不装 Node + 前端依赖
+      # 这些用例会静默 skip，全量套件就失去意义。
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: src/web/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: src/api
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Install frontend dependencies for cross-stack checks
+        working-directory: src/web
+        run: npm ci
+
+      - name: Ruff (same gate as ci.yml, recorded here for drift)
+        run: ruff check src/api
+
+      - name: Full pytest run
+        id: pytest
+        working-directory: src/api
+        # 收集错误（坏 import 的测试文件）不应中断整轮；-n auto 分摊 379 个文件的耗时。
+        run: |
+          pytest -n auto -q \
+            --continue-on-collection-errors \
+            --maxfail=${MAXFAIL} \
+            --junitxml=nightly-junit.xml \
+            tests/
+
+      - name: Summarize failures
+        if: always()
+        working-directory: src/api
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          p = Path("nightly-junit.xml")
+          print("## Nightly full suite\n")
+          if not p.exists():
+              print("⚠️ 没有生成 junit 报告（pytest 可能启动即失败）。")
+              raise SystemExit(0)
+          root = ET.parse(p).getroot()
+          cases = root.iter("testcase")
+          total = failed = errored = skipped = 0
+          fails = []
+          for c in cases:
+              total += 1
+              if c.find("failure") is not None:
+                  failed += 1
+                  fails.append(f"{c.get('classname')}::{c.get('name')}")
+              elif c.find("error") is not None:
+                  errored += 1
+                  fails.append(f"[collection] {c.get('classname')}::{c.get('name')}")
+              elif c.find("skipped") is not None:
+                  skipped += 1
+          print(f"- 总计 **{total}**，通过 **{total - failed - errored - skipped}**，"
+                f"失败 **{failed}**，错误 **{errored}**，跳过 **{skipped}**\n")
+          if fails:
+              print("<details><summary>失败清单（前 200 条）</summary>\n")
+              for f in fails[:200]:
+                  print(f"- `{f}`")
+              print("\n</details>")
+          PY
+
+      - name: Upload junit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-junit
+          path: src/api/nightly-junit.xml
+          if-no-files-found: warn
+          retention-days: 14

@@ -101,7 +101,34 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                         _recent_intents_by_inst.setdefault(_iid, []).append(f"{_side_s}@{_px_s}({_age_m}m前)")
             except Exception:
                 pass
-    market_lines = []
+    market_lines = ["【行情矩阵精简说明】仅对持仓/挂单/近4H意图/强信号及 BTC/ETH 等焦点标的展开全量7梯队因子；"
+                    "其余标的仅给摘要，默认 WAIT，不得据此开仓"]
+    # 焦点标的：持仓/挂单/近意图必选，其余按宏观基准 > 强信号 > 波动幅度取前 8 个
+    _must_focus = set(_recent_intents_by_inst.keys())
+    for _ap in (active_positions_detail or []):
+        if isinstance(_ap, dict) and _ap.get("instId"):
+            _must_focus.add(str(_ap["instId"]))
+    for _po in (pending_orders_detail or []):
+        if isinstance(_po, dict) and _po.get("instId"):
+            _must_focus.add(str(_po["instId"]))
+    _focus_candidates = []
+    for _sp in packages:
+        _sid = str(_sp.get("instId") or "")
+        if _sid in _must_focus:
+            continue
+        _sname = str(_sp.get("name") or "").upper()
+        _score = 100 if _sname.startswith(("BTC", "ETH")) else (
+            50 if (_sp.get("signal_recommendation") or _sp.get("composite_alpha_score") is not None)
+            else (40 if "STRONG_TREND" in str(_sp.get("market_regime") or "") else 0)
+        )
+        try:
+            _chg = abs(safe_float(_sp.get("chg24h")) or 0.0)
+        except (TypeError, ValueError):
+            _chg = 0.0
+        _focus_candidates.append((_score, _chg, _sid))
+    _focus_insts = set(_must_focus) | {
+        _sid for _, _, _sid in sorted(_focus_candidates, reverse=True)[:max(0, 8 - len(_must_focus))]
+    }
     # 全市场大盘广度哨兵（纯内联遍历 packages，兼容隔离 AST exec 单测）
     _btc_state, _eth_state = "--", "--"
     _above_vwap, _below_vwap = 0, 0
@@ -127,6 +154,14 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
         )
     for p in packages:
         quality = p.get("data_quality", "invalid")
+        if str(p.get("instId") or "") not in _focus_insts:
+            market_lines.append(
+                f"【{p['name']} ({p['instId']})】| 数据质量: {quality} | 现价: {p['price']} | "
+                f"24H涨跌: {p['chg24h']}% | 4H={p.get('macro_4h') or '--'} | "
+                f"1H={p.get('structure_1h') or '--'} | 体制={p.get('market_regime') or '--'}"
+                f"（简报模式：7梯队因子未展开，默认 WAIT）"
+            )
+            continue
 
         sm = p.get("smart_money", {})
         # 0 / None / 空统一显示为 "--"，避免将缺省初值误读为有效数值

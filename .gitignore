@@ -195,3 +195,13 @@ src/api/deploy/observability/metrics_token
 # 用户 2026-11-16 决策：Trellis 配置、spec、任务、workspace 全部本地保留。
 # .gitattributes 仅用于 journal merge=union，同样只服务本地工作区。
 /.trellis/
+
+# 本地工作产物（2026-12-26 补）：临时报告与验证截图不进版本库。
+# 注意 `.trae/`（IDE 规则）与 `.scratch/`（spec 草稿）是**有意入库**的，此处不忽略。
+reports/
+.screenshots/
+
+# 运行时账户数据：只保留仓库内置的默认账户模板 acc_a772f32a0b，
+# 其余 data/accounts/<id>/ 是本机实盘账户状态，绝不能被 `git add -A` 收进来
+src/api/data/accounts/*/
+!src/api/data/accounts/acc_a772f32a0b/

@@ -18,6 +18,28 @@ export const enUser = {
   center: {
     title: 'Account center',
     logout: 'Sign out of user account',
+    overviewHint: 'Manage your trading accounts, notifications, device sessions and security.',
+    statAccounts: 'Trading accounts',
+    statNotices: 'Notifications',
+    statSessions: 'Device sessions',
+    statRisk: 'Risk acknowledgement',
+    riskDone: 'Acknowledged',
+    riskPending: 'Pending',
+    quickLinksTitle: 'Quick links',
+
+    profileUsername: 'Username',
+    profileEmail: 'Email',
+    profileUserId: 'User ID',
+    profileStatus: 'Account status',
+    profileActive: 'Active',
+    profileDisabled: 'Disabled',
+    profileCreatedAt: 'Created',
+    profileLastLogin: 'Last sign-in',
+    profileRiskVersion: 'Risk disclosure version',
+    profileNotSet: 'Not set',
+
+    unread: 'Unread',
+    read: 'Read',
 
     riskTitle: 'Risk disclosure acknowledgement',
     riskBody:

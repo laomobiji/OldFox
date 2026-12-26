@@ -8,6 +8,9 @@ import {
   ArrowUpCircle,
   Gift,
   Github,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
   UserRound,
 } from 'lucide-vue-next';
 import { publicTabs } from '../../config/nav';
@@ -16,6 +19,8 @@ import { APP_NAME, APP_NAME_EN, OFFICIAL_REPO } from '../../config/version';
 import { useI18n } from '../../composables/useI18n';
 import { useUi } from '../../composables/useUi';
 import { useUpdateNotice } from '../../composables/useUpdateNotice';
+import { useAuthStore } from '../../stores/auth';
+import { useUserAuthStore } from '../../stores/userAuth';
 import { trackEvent } from '../../utils/analytics';
 import DataStatus from './DataStatus.vue';
 import EditionSwitcher from './EditionSwitcher.vue';
@@ -35,9 +40,16 @@ const router = useRouter();
 const { t } = useI18n();
 const { trajectoryOpen, rebateOpen } = useUi();
 const { updateAvailable, behindCount } = useUpdateNotice();
+const auth = useAuthStore();
+const userAuth = useUserAuthStore();
 
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
 const strictPromo = computed(() => editionState.strict_promo_mode);
+const showUpdate = computed(() => updateAvailable.value && !(auth.isAuthenticated && !auth.isSuperadmin));
+
+async function logoutUser() {
+  await userAuth.logout();
+}
 
 const activeTabKey = computed(() => {
   const tabKey = (route.meta?.tab as string) || 'trading';
@@ -52,6 +64,8 @@ function onScroll() {
 onMounted(() => {
   onScroll();
   window.addEventListener('scroll', onScroll, { passive: true });
+  if (!auth.isAuthenticated) auth.restoreSession();
+  if (!userAuth.isAuthenticated) userAuth.restoreSession();
 });
 
 onBeforeUnmount(() => {
@@ -147,7 +161,7 @@ function go(path: string) {
 
           <!-- 远端新版本更新提醒 -->
           <button
-            v-if="updateAvailable"
+            v-if="showUpdate"
             type="button"
             class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
             :title="t('dash.shell.updateTooltip', undefined, { n: behindCount })"
@@ -185,9 +199,45 @@ function go(path: string) {
             <span class="sr-only">{{ t('common.opensInNewTab') }}</span>
           </a>
 
-          <RouterLink to="/user" class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]" :aria-label="t('nav.actions.userAccount')">
-            <UserRound class="h-4 w-4" aria-hidden="true" />
-            <span class="hidden sm:inline">{{ t('nav.actions.userAccount') }}</span>
+          <!-- 用户端入口：按登录态切换登录 / 账户中心 + 退出 -->
+          <RouterLink
+            v-if="!userAuth.isAuthenticated"
+            to="/user/login"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
+            :aria-label="t('nav.user.login')"
+          >
+            <LogIn class="h-4 w-4" aria-hidden="true" />
+            <span class="hidden sm:inline">{{ t('nav.user.login') }}</span>
+          </RouterLink>
+          <template v-else>
+            <RouterLink
+              to="/user"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
+              :aria-label="t('nav.user.center')"
+            >
+              <UserRound class="h-4 w-4" aria-hidden="true" />
+              <span class="hidden sm:inline">{{ t('nav.user.center') }}</span>
+            </RouterLink>
+            <button
+              type="button"
+              class="inline-flex h-8 w-8 items-center justify-center rounded-lg border-0 bg-transparent text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)] transition-colors"
+              :title="t('nav.user.logout')"
+              :aria-label="t('nav.user.logout')"
+              @click="logoutUser"
+            >
+              <LogOut class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </template>
+
+          <!-- 管理后台入口：仅管理员会话已登录时显示 -->
+          <RouterLink
+            v-if="auth.isAuthenticated"
+            to="/admin/agent"
+            class="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-strong)]"
+            :aria-label="t('nav.user.adminConsole')"
+          >
+            <LayoutDashboard class="h-4 w-4" aria-hidden="true" />
+            <span class="hidden lg:inline">{{ t('nav.user.adminConsole') }}</span>
           </RouterLink>
 
           <!-- 偏好设置 -->

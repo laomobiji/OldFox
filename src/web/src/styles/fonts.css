@@ -1,0 +1,71 @@
+/* 自托管可变字体（latin 子集）
+ *
+ * 替换原先 fonts.googleapis.com 外链：该域名在国内基本不可达，导致
+ * tokens.css 里声明的 Inter / JetBrains Mono 实际长期由系统字体兜底，
+ * 设计稿的字重、字宽与数字节奏全部丢失。
+ *
+ * - 两枚 woff2 均为 wght 可变轴，一份文件覆盖 100–900 全字重；
+ * - 只声明 latin unicode-range，中文仍交给 PingFang SC / Microsoft YaHei，
+ *   不会因拉丁字体缺字而回退失败，也不会污染中文字形度量；
+ * - font-display: swap + 下方 metrics 对齐的兜底字体，保证换字瞬间不跳行。
+ */
+
+/* ---- 拉丁字形 ---- */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/inter-latin-wght.woff2') format('woff2');
+  unicode-range: U+0, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC,
+    U+300-301, U+303-304, U+308-309, U+323, U+2002, U+2009, U+200B, U+2013-2014, U+2018-201A,
+    U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+FEFF;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-latin-wght.woff2') format('woff2');
+  unicode-range: U+0, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC,
+    U+300-301, U+303-304, U+308-309, U+323, U+2002, U+2009, U+200B, U+2013-2014, U+2018-201A,
+    U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+FEFF;
+}
+
+/* ---- 度量对齐的兜底字体 ----
+ * 数值与 Inter 官方 fallback 生成结果一致（对 Arial / Segoe UI 归一化），
+ * 使 woff2 到位前后行高与字宽一致，避免首屏文字跳动。
+ */
+@font-face {
+  font-family: 'Inter Fallback';
+  font-style: normal;
+  font-weight: 100 900;
+  src: local('Segoe UI'), local('Helvetica Neue'), local('Arial');
+  ascent-override: 90.2%;
+  descent-override: 22.5%;
+  line-gap-override: 0%;
+  size-adjust: 107.4%;
+  unicode-range: U+0, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC,
+    U+300-301, U+303-304, U+308-309, U+323, U+2002, U+2009, U+200B, U+2013-2014, U+2018-201A,
+    U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+FEFF;
+}
+
+/* JetBrains Mono 字宽 0.6em，Consolas 0.5498em ⇒ size-adjust 109.1% 对齐列宽 */
+@font-face {
+  font-family: 'JetBrains Mono Fallback';
+  font-style: normal;
+  font-weight: 100 900;
+  src: local('Consolas'), local('Menlo'), local('Courier New');
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+  size-adjust: 109.1%;
+  unicode-range: U+0, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC,
+    U+300-301, U+303-304, U+308-309, U+323, U+2002, U+2009, U+200B, U+2013-2014, U+2018-201A,
+    U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+FEFF;
+}

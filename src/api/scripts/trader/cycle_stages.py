@@ -519,11 +519,15 @@ def scan_risk_gates_and_ai_brain(*,
     return (ASSET_MARGIN_CAP, brain_cache, cb_active, cb_reason)
 
 
-def refresh_cycle_account_state(*, query_balance, query_positions, pending_orders_fn=None, all_factors=None):
+def refresh_cycle_account_state(*, query_balance, query_positions, pending_orders_fn=None,
+                                pending_price_orders_fn=None, all_factors=None):
     """Re-read balance, positions, and pending orders after mid-cycle closes/cancels.
 
     Best-effort fail-soft helper: returns ``{"ok": False}`` if account queries
     cannot be verified so callers keep prior cycle state intact.
+
+    ``pending_price_orders_fn`` 用来把 Gate 的价格委托（带 TP/SL 的限价开仓单）
+    一并计入在途集合；调用方没传时视为「没有该通道」，不要再去猜 venue 对象。
     """
     try:
         pos_ok, all_positions, _pos_err = query_positions()
@@ -600,8 +604,7 @@ def refresh_cycle_account_state(*, query_balance, query_positions, pending_order
     # 开仓价格委托（Gate 上带 TP/SL 的限价单）同样计入在途占用，避免重复挂单。
     if pending_inst_ids is not None:
         try:
-            _price_fn = getattr(okx_rest, "pending_entry_price_orders", None)
-            _price_pending = _price_fn() if callable(_price_fn) else []
+            _price_pending = pending_price_orders_fn() if callable(pending_price_orders_fn) else []
         except Exception as _pp_exc:
             _price_pending = []
             print(f"[Trader] warn 读取在途价格委托失败: {_pp_exc}")

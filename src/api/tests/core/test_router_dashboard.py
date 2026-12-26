@@ -478,6 +478,18 @@ class StaticAssetTests(_Base):
         A.admin_page(subpath="")
         self.assertEqual(self.spa.call_args[0][0], str(self.root / "src" / "web" / "index.html"))
 
+    # ── user page ────────────────────────────────────────
+    def test_user_page_serves_the_vue_shell_with_noindex(self):
+        (self.vue / "index.html").write_text("dist", encoding="utf-8")
+        out = A.user_page(subpath="portfolio")
+        self.assertNotIsInstance(out, FileResponse)
+        self.assertEqual(self.spa.call_args[0][0], str(self.vue / "index.html"))
+        self.assertFalse(self.spa.call_args.kwargs["is_public"], "用户账户中心壳不应被搜索引擎收录")
+
+    def test_user_page_uses_the_frontend_fallback_when_dist_missing(self):
+        A.user_page(subpath="")
+        self.assertEqual(self.spa.call_args[0][0], str(self.root / "src" / "web" / "index.html"))
+
 
 if __name__ == "__main__":
     unittest.main()

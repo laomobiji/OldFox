@@ -11,7 +11,6 @@ from fastapi import Header, HTTPException
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import ROOT, require_admin_header, require_superadmin
 from astra_backend.schemas import CouncilConfigUpdateRequest, CouncilApplySuiteRequest, CouncilResetRoleRequest, CouncilImportRequest, CouncilTestRequest
-from scripts.prompt_library import active_profile, apply_module_layout
 
 from fastapi import APIRouter
 

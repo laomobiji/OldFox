@@ -90,6 +90,24 @@ class PromptCacheTelemetryTests(unittest.TestCase):
         row = self._record({}, status="failed")
         self.assertEqual(row["cache_status"], "")
 
+    def test_unreported_usage_is_estimated_and_flagged(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "gateway.db"
+            with patch.object(telemetry, "DB_PATH", db):
+                call = telemetry.ModelCallTelemetry("trading_brain", "relay", "high", "S" * 1000, "U" * 1000)
+                call.finish("success", {}, output_chars=500)
+            row = GatewayStore(db).model_calls()[0]
+        self.assertEqual(row["input_tokens"], 1040)
+        self.assertEqual(row["output_tokens"], 500)
+        self.assertEqual(row["total_tokens"], 1540)
+        self.assertEqual(row["usage_estimated"], 1)
+        self.assertEqual(row["cache_status"], "unreported")
+
+    def test_reported_usage_is_not_estimated(self):
+        row = self._record({"prompt_tokens": 1000, "completion_tokens": 5})
+        self.assertEqual(row["usage_estimated"], 0)
+        self.assertEqual(row["total_tokens"], 1005)
+
 
 class ModelStatsCacheAggregateTests(unittest.TestCase):
     def test_hit_rate_is_none_when_nothing_was_reported(self):
@@ -148,6 +166,7 @@ class LegacyModelCallsMigrationTests(unittest.TestCase):
             self.assertEqual(len(rows), 1, "老数据必须还在")
             self.assertEqual(rows[0]["cached_tokens"] if rows[0]["cached_tokens"] is not None else 0, 0)
             self.assertEqual(rows[0]["cache_status"], "")
+            self.assertEqual(rows[0]["usage_estimated"], 0)
             store.record_model_call({"caller": "c", "model": "m", "reasoning_effort": "high",
                                      "status": "success", "started_at": "2026-09-29 12:00:00",
                                      "duration_ms": 1, "input_chars": 1, "output_chars": 1,

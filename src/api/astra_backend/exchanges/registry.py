@@ -168,7 +168,6 @@ def venue_credentials(venue: str, environment: Optional[str] = None) -> Tuple[st
 
 def venue_passphrase(venue: str, environment: Optional[str] = None) -> str:
     """从加密密钥库读该场所 Passphrase（OKX 专属；其他所返回空串）。"""
-    key = str(venue or "").strip().upper()
     return ""
     try:
         from astra_gateway.secrets import load_secrets

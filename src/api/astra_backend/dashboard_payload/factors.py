@@ -157,7 +157,6 @@ def _build_factors_from_local_files(factor_file: str | os.PathLike[str], decisio
         rr_ratio = ai_thought.get("risk_reward_evaluation", "盈亏比评估中")
         raw_t = ai_info.get("raw_ticker", {})
         chg_val = raw_t.get("chg24h") if raw_t.get("chg24h") is not None else lib_item.get("chg24h")
-        raw_ticker_vol = raw_t.get("vol24h")
         price_val = ins.get("price") if ins.get("price") not in (None, "--") else lib_item.get("price", "--")
         # rsi_14 缺失时保留 None，不回落默认值 50.0
         rsi_val = ins.get("rsi") if ins.get("rsi") is not None else lib_item.get("trend_momentum", {}).get("rsi_14")

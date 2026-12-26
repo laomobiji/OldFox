@@ -34,6 +34,8 @@ class JobSpec:
 JOBS = (
     # trader 周期超时留足投委会预算与单模型重连裕度
     JobSpec("trader", "ai_factor_trader.py", 15 * 60, 1260),
+    # 子账户跟单：每分钟同步主账户持仓，只做交易所读写与风控定仓，不调用 AI
+    JobSpec("copy_trader", "copy_trader.py", 60, 90, offset_seconds=15),
     JobSpec("protection_watchdog", "protection_watchdog.py", 30, 25),
     JobSpec("event_sentinel", "event_sentinel.py", 60, 50),
     JobSpec("factor_library", "factor_library.py", 60, 55),
@@ -60,20 +62,27 @@ def current_jobs() -> tuple[JobSpec, ...]:
     return (*JOBS, *backup_job_specs())
 
 
-def trader_targets() -> list[tuple[str, dict[str, str] | None]]:
+def trader_targets(job_name: str | None = None) -> list[tuple[str, dict[str, str] | None]]:
     """账户级作业本轮要拉起的账户清单：主账户 + 每个启用且允许托管的注册账户。
 
     主账户沿用本进程环境（主数据目录 + 主凭证），用 ``None`` 表示不改 env；
     注册账户注入 ``ASTRA_ACCOUNT_ID`` / ``ASTRA_DATA_DIR`` / ``ASTRA_EDITION``，
     各自落到独立数据目录、独立凭证与独立进程锁，从而并行交易。
     普通用户接入的账户默认不托管（``auto_trading=False``），不会被自动交易。
+
+    传入 ``job_name`` 时按作业过滤：``trader`` / ``event_sentinel`` /
+    ``self_improvement`` 仅主账户运行；``copy_trader`` 仅注册子账户运行；
+    ``protection_watchdog`` 等其余作业仍覆盖主账户 + 子账户。
     """
-    targets: list[tuple[str, dict[str, str] | None]] = [("main", None)]
+    main_targets: list[tuple[str, dict[str, str] | None]] = [("main", None)]
+    account_targets: list[tuple[str, dict[str, str] | None]] = []
     try:
         from astra_backend.trading_accounts import account_data_dir, is_auto_trading, list_accounts, runtime_overrides
         accounts = list_accounts()
     except Exception:
-        return targets
+        if job_name in SUBACCOUNT_ONLY_JOBS:
+            return []
+        return main_targets
     for account in accounts:
         if not (account.get("enabled") and account.get("has_credentials")):
             continue
@@ -89,21 +98,30 @@ def trader_targets() -> list[tuple[str, dict[str, str] | None]]:
         if not overrides:
             continue
         label = str(account.get("name") or account_id)
-        targets.append((label, {
+        account_targets.append((label, {
             "ASTRA_ACCOUNT_ID": account_id,
             "ASTRA_DATA_DIR": str(account_data_dir(account_id)),
             "ASTRA_EDITION": str(overrides["venue"]).upper(),
         }))
-    return targets
+    if job_name in MAIN_ONLY_JOBS:
+        return main_targets
+    if job_name in SUBACCOUNT_ONLY_JOBS:
+        return account_targets
+    return main_targets + account_targets
 
 
-#: 需要按账户扇出运行（主账户 + 注册账户）的作业。
+#: 需要按账户扇出运行的作业（主账户或子账户，具体由 trader_targets 过滤）。
 ACCOUNT_FANOUT_JOBS = frozenset({
     "trader",
+    "copy_trader",
     "protection_watchdog",
     "event_sentinel",
     "self_improvement",
 })
+#: 仅主账户运行的账户级作业：子账户跟单主账户，不再独立跑 AI 决策/复盘。
+MAIN_ONLY_JOBS = frozenset({"trader", "event_sentinel", "self_improvement"})
+#: 仅注册子账户运行的账户级作业。
+SUBACCOUNT_ONLY_JOBS = frozenset({"copy_trader"})
 #: 资源/额度敏感的账户级作业，按账户顺序执行而不是并发，避免因子/记忆/LLM 叠加。
 SEQUENTIAL_FANOUT_JOBS = frozenset({"self_improvement"})
 
@@ -261,7 +279,10 @@ class GatewayScheduler:
         run_id = self.store.begin_job(spec.name)
         try:
             if spec.name in ACCOUNT_FANOUT_JOBS:
-                targets = trader_targets()
+                targets = trader_targets(spec.name)
+                if not targets:
+                    self.store.finish_job(run_id, 0, "no eligible accounts")
+                    return
                 if len(targets) == 1:
                     code, detail = self._run_target(spec, targets[0][1])
                     self.store.finish_job(run_id, code, detail[-2000:])

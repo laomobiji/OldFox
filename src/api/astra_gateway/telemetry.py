@@ -64,6 +64,15 @@ class ModelCallTelemetry:
         # 只留 usage 的**顶层键名**（诊断上游到底报了什么），绝不落任何内容。
         usage_keys = ",".join(sorted(str(key) for key in usage.keys()))[:200]
 
+        # 中继未返回任何 usage 字段时，按实测字符/token 比例给出保守估算，
+        # 并以 usage_estimated=1 与真实上报严格区分，避免看板把 0 误读为零消耗。
+        usage_estimated = 0
+        if status == "success" and total_tokens <= 0 and not usage_keys and (self.input_chars or output_chars):
+            input_tokens = max(1, round(self.input_chars * 0.52))
+            output_tokens = max(1, round(output_chars * 1.0))
+            total_tokens = input_tokens + output_tokens
+            usage_estimated = 1
+
         record = {
             "caller": self.caller,
             "model": self.model,
@@ -82,6 +91,7 @@ class ModelCallTelemetry:
             "cached_tokens": cached_tokens,
             "cache_status": cache_status,
             "usage_keys": usage_keys,
+            "usage_estimated": usage_estimated,
             "error_type": type(error).__name__ if error else "",
         }
 
@@ -94,7 +104,8 @@ class ModelCallTelemetry:
         elif cache_status == "unreported" and input_tokens:
             print(f"[LLM Telemetry] ℹ️ 上游未上报缓存指标（当前路由不返回缓存字段） | 输入: {input_tokens} tokens | 输出: {output_tokens} tokens | 耗时: {record['duration_ms']}ms | {self.model}")
         elif input_tokens:
-            print(f"[LLM Telemetry] ℹ️ 调用完成 | 输入: {input_tokens} tokens | 输出: {output_tokens} tokens | 耗时: {record['duration_ms']}ms | {self.model}")
+            _tag = "（按字符估算）" if usage_estimated else ""
+            print(f"[LLM Telemetry] ℹ️ 调用完成{_tag} | 输入: {input_tokens} tokens | 输出: {output_tokens} tokens | 耗时: {record['duration_ms']}ms | {self.model}")
         if isinstance(usage.get("truncated"), bool) and usage["truncated"]:
             print(f"[LLM Telemetry] ⚠️ 响应被截断（finish/status 非完成态）| {self.caller} | {self.model} | usage_keys={usage_keys}")
 

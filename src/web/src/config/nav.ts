@@ -17,6 +17,9 @@ import {
   BellRing,
   DatabaseBackup,
   Wallet,
+  UserRound,
+  ShieldCheck,
+  IdCard,
 } from 'lucide-vue-next';
 
 export interface NavItem {
@@ -29,7 +32,18 @@ export interface NavItem {
   alias?: string;
   /** 该导航项对应的页面组件文件名（不含 .vue），供 AdminLayout 预取与测试校验一致 */
   component?: string;
+  /** 仅 superadmin 可见/可进入（普通 admin 只保留只读运维页） */
+  superadminOnly?: boolean;
 }
+
+/** 用户端账户中心侧栏（/user 子路由） */
+export const userNav: NavItem[] = [
+  { key: 'user-overview', labelKey: 'nav.user.overview', path: '/user', icon: UserRound, alias: 'user account center overview 我的账户 账户中心 概览' },
+  { key: 'user-portfolio', labelKey: 'nav.user.portfolio', path: '/user/portfolio', icon: Wallet, alias: 'portfolio accounts positions orders 持仓 挂单 交易账户' },
+  { key: 'user-notifications', labelKey: 'nav.user.notifications', path: '/user/notifications', icon: BellRing, alias: 'notifications inbox 通知 消息中心' },
+  { key: 'user-security', labelKey: 'nav.user.security', path: '/user/security', icon: ShieldCheck, alias: 'security sessions devices password 安全 设备 会话 登录' },
+  { key: 'user-profile', labelKey: 'nav.user.profile', path: '/user/profile', icon: IdCard, alias: 'profile preferences 个人资料 偏好 设置' },
+];
 
 export const publicTabs: NavItem[] = [
   { key: 'trading', labelKey: 'nav.tabs.matrix', path: '/', icon: LayoutDashboard, alias: 'matrix trading 实盘' },
@@ -114,9 +128,20 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         icon: DatabaseBackup,
         alias: 'backup restore 备份 adminsys accounts 账号 改密 policy snapshot 回滚 version update 版本 更新 关于',
         component: 'BackupPage',
+        superadminOnly: true,
       },
     ],
   },
 ];
 
 export const allAdminItems = adminGroups.flatMap((g) => g.items);
+
+/** 按登录角色裁剪后台导航：普通 admin 不显示 superadmin 专属分组项 */
+export function adminGroupsFor(isSuperadmin: boolean) {
+  return adminGroups
+    .map((g) => ({
+      ...g,
+      items: isSuperadmin ? g.items : g.items.filter((it) => !it.superadminOnly),
+    }))
+    .filter((g) => g.items.length > 0);
+}

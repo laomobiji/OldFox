@@ -72,16 +72,106 @@
     }
     </script>
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-    <noscript>
-      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" />
-    </noscript>
     <style>
       :root, html[data-theme="dark"] { --surface-0: #0a0a0b; --ink-1: #d4d4d8; color-scheme: dark; }
       html[data-theme="light"] { --surface-0: #ffffff; --ink-1: #09090b; color-scheme: light; }
       html, body { margin: 0; background-color: var(--surface-0); color: var(--ink-1); }
+
+      /* 首屏骨架：内联在 HTML 里，CSS/JS 到位前就能出画面，避免冷启动白屏。
+         宽高比与真实头部/卡片一致，骨架撤走时不移位。 */
+      :root, html[data-theme="dark"] {
+        --bs-line: rgba(255, 255, 255, 0.07);
+        --bs-base: rgba(255, 255, 255, 0.055);
+        --bs-shine: rgba(255, 255, 255, 0.14);
+      }
+      html[data-theme="light"] {
+        --bs-line: rgba(9, 9, 11, 0.07);
+        --bs-base: rgba(9, 9, 11, 0.055);
+        --bs-shine: rgba(9, 9, 11, 0.11);
+      }
+      #boot-skeleton {
+        position: fixed;
+        inset: 0;
+        z-index: 9;
+        display: flex;
+        flex-direction: column;
+        background: var(--surface-0);
+        pointer-events: none;
+        opacity: 1;
+        transition: opacity 220ms ease-out;
+      }
+      #boot-skeleton.is-done { opacity: 0; }
+      .bs-bar {
+        border-radius: 4px;
+        background: linear-gradient(90deg, var(--bs-base) 25%, var(--bs-shine) 37%, var(--bs-base) 63%);
+        background-size: 400% 100%;
+        animation: bs-shimmer 1.5s ease-in-out infinite;
+      }
+      @keyframes bs-shimmer {
+        0% { background-position: 100% 50%; }
+        100% { background-position: 0 50%; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .bs-bar { animation: none; }
+      }
+      .bs-top {
+        height: 60px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--bs-line);
+      }
+      .bs-logo { width: 30px; height: 30px; border-radius: 8px; flex: none; }
+      .bs-word { width: 104px; height: 14px; }
+      .bs-nav { display: flex; gap: 18px; margin-left: 16px; }
+      .bs-nav i { display: block; width: 44px; height: 10px; }
+      .bs-nav i:nth-child(2) { width: 54px; }
+      .bs-nav i:nth-child(4) { width: 50px; }
+      .bs-actions { display: flex; gap: 14px; margin-left: auto; }
+      .bs-actions i { display: block; width: 16px; height: 16px; border-radius: 4px; }
+      .bs-main {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        padding: 24px 28px 28px;
+      }
+      .bs-hero { display: flex; flex-direction: column; gap: 12px; }
+      .bs-hero .bs-bar:first-child { width: 88px; height: 10px; }
+      .bs-hero .bs-bar:last-child { width: 232px; height: 32px; border-radius: 6px; }
+      .bs-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; }
+      .bs-stat { display: flex; flex-direction: column; gap: 10px; }
+      .bs-stat i { display: block; height: 10px; width: 62px; }
+      .bs-stat u { display: block; height: 18px; width: 104px; border-radius: 4px; }
+      .bs-panel {
+        flex: 1;
+        min-height: 220px;
+        border: 1px solid var(--bs-line);
+        border-radius: 8px;
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        overflow: hidden;
+      }
+      .bs-panel .bs-head { display: flex; gap: 12px; align-items: center; }
+      .bs-panel .bs-head .bs-bar:first-child { width: 76px; height: 14px; }
+      .bs-panel .bs-head .bs-bar:last-child { width: 44px; height: 14px; margin-left: auto; }
+      .bs-plot { flex: 1; border-radius: 6px; background: var(--bs-base); opacity: 0.55; }
+      .bs-rows { display: flex; flex-direction: column; gap: 1px; }
+      .bs-row { display: flex; align-items: center; gap: 16px; height: 44px; }
+      .bs-row .bs-bar { height: 10px; }
+      .bs-row .bs-bar:nth-child(1) { width: 72px; }
+      .bs-row .bs-bar:nth-child(2) { width: 120px; }
+      .bs-row .bs-bar:nth-child(3) { width: 60px; margin-left: auto; }
+      @media (max-width: 860px) {
+        .bs-nav, .bs-stats .bs-stat:nth-child(n + 3) { display: none; }
+        .bs-stats { grid-template-columns: repeat(2, 1fr); }
+        .bs-main { padding: 18px 16px 20px; }
+      }
     </style>
     <script>
       (function () {
@@ -119,6 +209,35 @@
     </script>
   </head>
   <body style="background-color: var(--surface-0); color: var(--ink-1)">
+    <div id="boot-skeleton" aria-hidden="true" role="presentation">
+      <div class="bs-top">
+        <div class="bs-logo bs-bar"></div>
+        <div class="bs-word bs-bar"></div>
+        <div class="bs-nav"><i class="bs-bar"></i><i class="bs-bar"></i><i class="bs-bar"></i><i class="bs-bar"></i></div>
+        <div class="bs-actions"><i class="bs-bar"></i><i class="bs-bar"></i><i class="bs-bar"></i></div>
+      </div>
+      <div class="bs-main">
+        <div class="bs-hero">
+          <div class="bs-bar"></div>
+          <div class="bs-bar"></div>
+        </div>
+        <div class="bs-stats">
+          <div class="bs-stat"><i class="bs-bar"></i><u class="bs-bar"></u></div>
+          <div class="bs-stat"><i class="bs-bar"></i><u class="bs-bar"></u></div>
+          <div class="bs-stat"><i class="bs-bar"></i><u class="bs-bar"></u></div>
+          <div class="bs-stat"><i class="bs-bar"></i><u class="bs-bar"></u></div>
+        </div>
+        <div class="bs-panel">
+          <div class="bs-head"><span class="bs-bar"></span><span class="bs-bar"></span></div>
+          <div class="bs-plot"></div>
+        </div>
+        <div class="bs-rows">
+          <div class="bs-row"><span class="bs-bar"></span><span class="bs-bar"></span><span class="bs-bar"></span></div>
+          <div class="bs-row"><span class="bs-bar"></span><span class="bs-bar"></span><span class="bs-bar"></span></div>
+          <div class="bs-row"><span class="bs-bar"></span><span class="bs-bar"></span><span class="bs-bar"></span></div>
+        </div>
+      </div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -21,7 +21,7 @@ export const enAdminAccount = {
   },
   sub: {
     title: 'Trading accounts',
-    desc: 'Each account with auto trading enabled runs in its own process with isolated credentials and runtime data (positions, intents, ledger), so accounts trade in parallel without sharing state; pausing or deleting an account revokes its mandate and stops its running processes. The instrument pool, risk settings, trading session and strategy versions are shared across accounts.',
+    desc: 'Each sub-account with auto trading enabled is managed by the scheduler and mirrors the primary account\'s opens and closes; order size is calculated from the sub-account equity and global risk rules, and no independent AI decisions are made. Each account uses isolated credentials and runtime data (positions, order intents, ledger), so accounts do not share state; pausing or deleting an account revokes its mandate and stops its running processes. The instrument pool, risk settings and trading session are shared across accounts.',
     add: 'Add account',
     edit: 'Edit',
     remove: 'Delete',
@@ -37,7 +37,7 @@ export const enAdminAccount = {
     autoOn: 'Managed',
     autoOff: 'Not managed',
     autoNeedsEnabled: 'Enable this account before turning on auto trading',
-    confirmAutoOn: 'Enable auto trading for {name}? The scheduler will place orders using this account\'s credentials.',
+    confirmAutoOn: 'Enable auto trading for {name}? The scheduler will mirror the primary account\'s opens and closes and size orders by risk rules.',
     credential: 'Credential fingerprint',
     balance: 'Account balance',
     actions: 'Actions',

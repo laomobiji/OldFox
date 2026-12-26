@@ -414,7 +414,6 @@ class SandboxExchangeAdapter(BaseExchangeAdapter):
 
             tp_px = active_algo.get("tp_trigger_px")
             sl_px = active_algo.get("sl_trigger_px")
-            initial_sl = float(pos.get("initial_sl_px") or sl_px or 0.0)
             if not pos.get("initial_sl_px") and sl_px:
                 pos["initial_sl_px"] = float(sl_px)
 

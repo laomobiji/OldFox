@@ -171,7 +171,7 @@ def public_ledger(
     prior_era_summary = _summarize_closed(prior_rows)
 
     journal_by_inst = load_signal_journal_by_inst(str(data_dir))
-    trackers = load_position_trackers(str(data_dir))
+    _trackers = load_position_trackers(str(data_dir))
 
     enriched = []
     closed_count = 0
@@ -498,6 +498,18 @@ def admin_page(subpath: str = "") -> Response:
         return inject_route_seo(serve_vue_spa(str(vue_index), is_public=False), admin_path, is_public=False)
     fallback_index = REPO_ROOT / "src" / "web" / "index.html"
     return inject_route_seo(serve_vue_spa(str(fallback_index), is_public=False), admin_path, is_public=False)
+
+
+@router.get("/user", include_in_schema=False)
+@router.get("/user/{subpath:path}", include_in_schema=False)
+def user_page(subpath: str = "") -> Response:
+    """用户端账户中心 SPA 外壳：/user 与 /user/* 统一回退到 Vue 入口（noindex）。"""
+    vue_index = VUE_DIST / "index.html"
+    user_path = f"/user/{subpath}".rstrip("/") or "/user"
+    if vue_index.is_file():
+        return inject_route_seo(serve_vue_spa(str(vue_index), is_public=False), user_path, is_public=False)
+    fallback_index = REPO_ROOT / "src" / "web" / "index.html"
+    return inject_route_seo(serve_vue_spa(str(fallback_index), is_public=False), user_path, is_public=False)
 
 
 # Web 外壳路由（在主应用中最后挂载，优先级低于前序 API 路由）

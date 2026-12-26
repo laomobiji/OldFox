@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS model_calls (
   cached_tokens INTEGER,
   cache_status TEXT NOT NULL DEFAULT '',
   usage_keys TEXT NOT NULL DEFAULT '',
+  usage_estimated INTEGER NOT NULL DEFAULT 0,
   error_type TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_model_calls_caller ON model_calls(caller, id DESC);
@@ -86,6 +87,7 @@ MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("cached_tokens", "INTEGER"),
     ("cache_status", "TEXT NOT NULL DEFAULT ''"),
     ("usage_keys", "TEXT NOT NULL DEFAULT ''"),
+    ("usage_estimated", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -267,12 +269,13 @@ class GatewayStore:
             "caller", "model", "reasoning_effort", "status", "started_at", "duration_ms",
             "input_chars", "output_chars", "prompt_fingerprint", "prompt_transport",
             "input_tokens", "output_tokens", "reasoning_tokens", "total_tokens", "cached_tokens",
-            "cache_status", "usage_keys", "error_type",
+            "cache_status", "usage_keys", "usage_estimated", "error_type",
         )
         with self.connect() as connection:
             cursor = connection.execute(
                 f"INSERT INTO model_calls({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})",
-                tuple(record.get(column) for column in columns),
+                tuple(int(bool(record.get("usage_estimated"))) if column == "usage_estimated"
+                      else record.get(column) for column in columns),
             )
             return int(cursor.lastrowid)
 
@@ -297,7 +300,10 @@ class GatewayStore:
                    SUM(CASE WHEN cache_status='hit' THEN 1 ELSE 0 END) cache_hit_calls,
                    SUM(CASE WHEN cache_status IN ('hit','miss') THEN 1 ELSE 0 END) cache_reporting_calls,
                    COALESCE(SUM(CASE WHEN cache_status IN ('hit','miss') THEN input_tokens ELSE 0 END), 0) reporting_input_tokens,
-                   COALESCE(SUM(CASE WHEN cache_status='hit' THEN input_tokens ELSE 0 END), 0) hit_input_tokens
+                   COALESCE(SUM(CASE WHEN cache_status='hit' THEN input_tokens ELSE 0 END), 0) hit_input_tokens,
+                   COALESCE(SUM(CASE WHEN usage_estimated=0 THEN total_tokens ELSE 0 END), 0) reported_tokens_total,
+                   COALESCE(SUM(CASE WHEN usage_estimated=1 THEN total_tokens ELSE 0 END), 0) estimated_tokens_total,
+                   SUM(CASE WHEN usage_estimated=1 THEN 1 ELSE 0 END) estimated_calls
                    FROM model_calls"""
             ).fetchone()
         stats: dict[str, Any] = {
@@ -316,6 +322,9 @@ class GatewayStore:
             stats["input_tokens_total"] = int(row["input_tokens_total"] or 0)
             stats["output_tokens_total"] = int(row["output_tokens_total"] or 0)
             stats["reasoning_tokens_total"] = int(row["reasoning_tokens_total"] or 0)
+            stats["reported_tokens_total"] = int(row["reported_tokens_total"] or 0)
+            stats["estimated_tokens_total"] = int(row["estimated_tokens_total"] or 0)
+            stats["estimated_calls"] = int(row["estimated_calls"] or 0)
             reporting_input = int(row["reporting_input_tokens"] or 0)
             hit_input = int(row["hit_input_tokens"] or 0)
             stats["reporting_input_tokens"] = reporting_input

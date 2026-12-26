@@ -374,5 +374,49 @@ class InjectionSurfaceTests(_PromptSandbox, unittest.TestCase):
         self.assertEqual(out["risk_budget"], "BUDGET(500.0)")
 
 
+class MarketMatrixCompressionTests(_PromptSandbox, unittest.TestCase):
+    """焦点标的展开全量 7 梯队因子，其余仅一行摘要，控制每轮 prompt 体积。"""
+
+    @staticmethod
+    def _pkg(name, inst_id, **over):
+        import collections
+        pkg = collections.defaultdict(str)
+        pkg.update({
+            "name": name, "instId": inst_id, "price": 100.0, "chg24h": 1.5,
+            "bidPx": 99.5, "askPx": 100.5, "data_quality": "valid",
+            "smart_money": {"available": False},
+            "quant_factors": {"trend_momentum": {"rsi_1h": 55.0}},
+        })
+        pkg.update(over)
+        return pkg
+
+    def test_focus_symbols_expanded_others_summarized(self):
+        pkgs = [self._pkg(n, f"{n}_USDT") for n in
+                ["BTC", "ETH", "DOGE", "SOL", "XRP", "LTC", "NEAR", "WLD", "ETC", "HYPE", "PEPE", "SPCX"]]
+        out = {}
+        self._call(packages=pkgs, active_positions_detail=[{"instId": "DOGE_USDT"}],
+                   runtime_context_out=out)
+        matrix = out["market_matrix"]
+        self.assertIn("【行情矩阵精简说明】", matrix)
+        self.assertIn("- ⚡ T0 衍生品博弈:", matrix)
+        self.assertIn("- 📊 T3 筹码中枢与分布:", matrix)
+        self.assertEqual(matrix.count("- ⚡ T0 衍生品博弈:"), 8)
+        self.assertIn("【DOGE (DOGE_USDT)】| 数据质量: valid | 现价: 100.0 | 24H涨跌: 1.5% | 盘口买/卖:", matrix)
+        self.assertIn("（简报模式：7梯队因子未展开，默认 WAIT）", matrix)
+        self.assertEqual(matrix.count("（简报模式：7梯队因子未展开，默认 WAIT）"), 4)
+        self.assertLess(len(matrix), 8000)
+
+    def test_many_active_positions_are_all_expanded(self):
+        pkgs = [self._pkg(n, f"{n}_USDT") for n in
+                ["BTC", "ETH", "A", "B", "C", "D", "E", "F", "G", "H"]]
+        held = [{"instId": f"{n}_USDT"} for n in ["A", "B", "C", "D", "E", "F", "G", "H"]]
+        out = {}
+        self._call(packages=pkgs, active_positions_detail=held, runtime_context_out=out)
+        matrix = out["market_matrix"]
+        for n in ["A", "B", "C", "D", "E", "F", "G", "H"]:
+            self.assertIn(f"【{n} ({n}_USDT)】| 数据质量: valid | 现价: 100.0 | 24H涨跌: 1.5% | 盘口买/卖:",
+                          matrix)
+
+
 if __name__ == "__main__":
     unittest.main()

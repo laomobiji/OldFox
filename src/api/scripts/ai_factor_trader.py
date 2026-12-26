@@ -1316,6 +1316,7 @@ def execute_portfolio():
             query_balance=okx_rest.balances,
             query_positions=query_positions,
             pending_orders_fn=okx_rest.pending_orders,
+            pending_price_orders_fn=getattr(okx_rest, "pending_entry_price_orders", None),
             all_factors=all_factors,
         )
         if _refreshed_p3.get("ok"):
@@ -1399,6 +1400,7 @@ def execute_portfolio():
             query_balance=okx_rest.balances,
             query_positions=query_positions,
             pending_orders_fn=okx_rest.pending_orders,
+            pending_price_orders_fn=getattr(okx_rest, "pending_entry_price_orders", None),
             all_factors=all_factors,
         )
         if _refreshed_p4.get("ok"):

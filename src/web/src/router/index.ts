@@ -2,7 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useUserAuthStore } from '../stores/userAuth'
 import { useI18n } from '../composables/useI18n'
-import { allAdminItems } from '../config/nav'
+import { allAdminItems, userNav } from '../config/nav'
 import { editionState } from '../config/edition'
 
 /**
@@ -32,9 +32,15 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/user',
-    name: 'user-center',
-    component: () => import('../views/user/UserCenterPage.vue'),
+    component: () => import('../layouts/UserLayout.vue'),
     meta: { requiresUserAuth: true, isPublic: false },
+    children: [
+      { path: '', name: 'user-center', component: () => import('../views/user/UserOverviewPanel.vue') },
+      { path: 'portfolio', name: 'user-portfolio', component: () => import('../views/user/UserPortfolioPanel.vue') },
+      { path: 'notifications', name: 'user-notifications', component: () => import('../views/user/UserNotificationsPanel.vue') },
+      { path: 'security', name: 'user-security', component: () => import('../views/user/UserSecurityPanel.vue') },
+      { path: 'profile', name: 'user-profile', component: () => import('../views/user/UserProfilePanel.vue') },
+    ],
   },
   {
     path: '/admin',
@@ -63,7 +69,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'decisions', name: 'admin-decisions', component: () => import('../views/admin/DecisionsPage.vue') },
       { path: 'logs', redirect: '/admin/decisions' },
       { path: 'audit', redirect: { path: '/admin/decisions', query: { tab: 'audit' } } },
-      { path: 'backup', name: 'admin-backup', component: () => import('../views/admin/BackupPage.vue') },
+      { path: 'backup', name: 'admin-backup', component: () => import('../views/admin/BackupPage.vue'), meta: { superadminOnly: true } },
       { path: 'backups', redirect: '/admin/backup' },
       { path: 'adminsys', redirect: { path: '/admin/backup', query: { tab: 'adminsys' } } },
       { path: 'accounts', redirect: { path: '/admin/backup', query: { tab: 'adminsys' } } },
@@ -131,11 +137,17 @@ router.beforeEach(async (to) => {
     if (!userAuth.isAuthenticated) return { name: 'user-login', query: { redirect: to.fullPath } }
   }
   if ((to.name === 'user-login' || to.name === 'user-register') && userAuth.isAuthenticated) return { name: 'user-center' }
-  if (to.meta.requiresAuth && !auth.isAuthenticated) {
-    // Try restore session from localStorage
-    auth.restoreSession()
+  if (to.meta.requiresAuth) {
+    if (!auth.isAuthenticated) {
+      // Try restore session from localStorage
+      auth.restoreSession()
+    }
     if (!auth.isAuthenticated) {
       return { name: 'admin-login' }
+    }
+    // 角色守卫：系统管理（备份/快照/团队账号/版本）仅 superadmin 可进入
+    if (to.meta.superadminOnly && !auth.isSuperadmin) {
+      return { name: 'admin-agent' }
     }
   }
   // Redirect logged-in users away from login page
@@ -234,6 +246,18 @@ export function updateDocumentTitle(to = router.currentRoute.value) {
     title = pageName
       ? `${pageName} · ${t('nav.actions.console')} · 老狐狸 OldFox`
       : `${t('nav.actions.console')} · 老狐狸 OldFox`
+  } else if (to.path.startsWith('/user')) {
+    isNoIndex = true
+    if (to.name === 'user-login' || to.name === 'user-register') {
+      const authTitle = t(to.name === 'user-register' ? 'user.auth.titleRegister' : 'user.auth.titleLogin')
+      title = `${authTitle} · ${t('nav.user.center')} · 老狐狸 OldFox`
+    } else {
+      const hit = userNav.find((item) => item.path === path || item.key === to.name)
+      const pageName = hit ? t(hit.labelKey) : ''
+      title = pageName
+        ? `${pageName} · ${t('nav.user.center')} · 老狐狸 OldFox`
+        : `${t('nav.user.center')} · 老狐狸 OldFox`
+    }
   } else {
     const matched = PUBLIC_ROUTE_SEO[canonPath]
     if (matched) {
