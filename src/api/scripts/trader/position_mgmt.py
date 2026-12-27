@@ -200,11 +200,18 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                     if tr.get("position_uid"):
                         try:
                             from astra_backend.trace_store import get_trace_store
+                            from scripts.trader.close_evidence import estimate_close_pnl
+                            _mgmt_pnl = estimate_close_pnl(
+                                tracker=tr,
+                                exit_px=current_px or None,
+                                ct_val=position.get("ctVal"),
+                            )
                             get_trace_store().close_position_lifecycle(
                                 str(tr["position_uid"]),
                                 close_cause="ai_close",
                                 close_reason=reason,
                                 close_px=current_px or None,
+                                **_mgmt_pnl,
                             )
                         except Exception:
                             pass

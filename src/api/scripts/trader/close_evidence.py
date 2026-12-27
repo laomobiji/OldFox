@@ -205,6 +205,7 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
         "scale_out_tp": _num(tracker.get("scale_out_tp")),
         "scale_out_phase": _num(tracker.get("scale_out_phase")),
         "strategy_tag": str(tracker.get("strategy_tag") or ""),
+        "strategy_tag_source": str(tracker.get("strategy_tag_source") or "unknown"),
         "policy_version": str(tracker.get("policy_version") or ""),
         "policy_hash": str(tracker.get("policy_hash") or ""),
         **{key: tracker[key] for key in ("strategy_version", "strategy_mode", "strategy_exit_policy",
@@ -217,6 +218,65 @@ def build_close_evidence(*, tracker, position_key, exit_cause, closed_at,
         "adopted_role": (tracker.get("adopted_role") or adopted_role) or None,
         "entry_snapshot": tracker.get("signal_snapshot") if isinstance(
             tracker.get("signal_snapshot"), dict) else None,
+    }
+
+
+#: 旧版追踪器/证据没有 `strategy_tag_source` 字段。仅凭标签本身无法 100% 区分
+#: 真实量化 setup 与方向兜底，但有一条**可证伪**的硬约束：
+#: 顺势回踩只在 BULL_TREND 出现、阻力抛压只在 BEAR_TREND 出现（见 signals.py）。
+#: 体制不符 ⇒ 一定是旧兜底标签；其余 ⇒ 诚实标 `legacy_unverified`，不冒充 quant。
+_LEGACY_REGIME_GATED_TAGS = {
+    "🌊 顺势回踩": "BULL_TREND",
+    "⚡ 阻力抛压": "BEAR_TREND",
+}
+
+
+def classify_legacy_tag_source(*, strategy_tag, market_regime) -> str:
+    """无来源字段的历史标签的保守来源分类（纯函数）。"""
+    tag = str(strategy_tag or "").strip()
+    regime = str(market_regime or "").strip()
+    if not tag or tag == "⚪ 观望":
+        return "unknown"
+    required = _LEGACY_REGIME_GATED_TAGS.get(tag)
+    if required is None:
+        # 兜底逻辑只会产出顺势回踩/阻力抛压；其余 4 个形态必来自量化信号
+        return "quant"
+    if regime and regime != required:
+        return "direction_default"
+    return "legacy_unverified"
+
+
+def estimate_close_pnl(*, tracker, exit_px, pos_sz=None, ct_val=None, taker_fee_rate=0.0005) -> dict:
+    """按开仓价/离场价/张数/面值估算本笔平仓的毛盈亏与双边手续费（纯函数，无 I/O）。
+
+    这不是交易所回报，只是平仓瞬间能拿到的价格口径 **估算**：
+    下游用 `pnl_source="estimated_from_prices"` 标注，台账同步后会用交易所
+    真实 `net_pnl/fee` 按 `position_uid` 回填覆盖。拿不到方向/价格/张数/面值时
+    返回 `{}`（宁可不写，也不编造偏 1 个数量级的手续费）。
+    """
+    tracker = tracker if isinstance(tracker, dict) else {}
+    side = _resolve_side(tracker)
+    entry_px = _num(tracker.get("entryPx"))
+    exit_px = _num(exit_px)
+    ct = _num(ct_val) or _num(tracker.get("ctVal"))
+    sz = _num(pos_sz) or _num(tracker.get("currentSz")) or _num(tracker.get("initialSz")) or _num(tracker.get("entry_sz"))
+    if ct is not None and ct <= 0:
+        ct = None
+    if sz is not None:
+        sz = abs(sz)
+    if side not in ("long", "short") or not entry_px or not exit_px or not sz or not ct:
+        return {}
+    qty = sz * ct
+    direction = 1.0 if side == "long" else -1.0
+    gross = (exit_px - entry_px) * qty * direction
+    open_fee = entry_px * qty * taker_fee_rate
+    close_fee = exit_px * qty * taker_fee_rate
+    return {
+        "gross_pnl": round(gross, 4),
+        "open_fee": round(open_fee, 4),
+        "close_fee": round(close_fee, 4),
+        "net_pnl": round(gross - open_fee - close_fee, 4),
+        "pnl_source": "estimated_from_prices",
     }
 
 

@@ -96,7 +96,10 @@ def build_gate_trade(
     except Exception:
         duration_str = "--"
 
+    # 交易所历史行没有量化 setup 信息，默认标签只能标明方向；source 随行写死
+    # direction_default，供下游分层统计与证据 join 区分「真实 setup」与「方向兜底」。
     strat_tag = "🌊 顺势做多" if side == "多" else "⚡ 阻力高空"
+    strategy_tag_source = "direction_default"
 
     text_hint = str(raw.get("text") or "").lower()
     if "liquidat" in text_hint or str(raw.get("finish_as") or "").lower() == "liquidated":
@@ -136,6 +139,7 @@ def build_gate_trade(
         "environment": env.mode.lower(),
         "lever": f"{lever}x",
         "strategy": strat_tag,
+        "strategy_tag_source": strategy_tag_source,
         "margin": margin_usdt,
         "sz": round(close_pos_sz, 4),
         "open_time": open_time,

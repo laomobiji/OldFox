@@ -184,6 +184,8 @@ CREATE TABLE IF NOT EXISTS position_lifecycle (
     exit_policy TEXT,
     entry_setup_type TEXT,
     entry_regime TEXT,
+    strategy_tag TEXT,
+    strategy_tag_source TEXT,
     entry_snapshot_hash TEXT,
     thesis_card_json TEXT,
     open_ts_ms INTEGER NOT NULL,
@@ -202,6 +204,7 @@ CREATE TABLE IF NOT EXISTS position_lifecycle (
     close_cause TEXT,
     close_cycle_id TEXT,
     close_reason TEXT,
+    pnl_source TEXT,
     gross_pnl REAL,
     open_fee REAL,
     close_fee REAL,
@@ -233,10 +236,11 @@ _POSITION_UPDATABLE = frozenset({
     "open_cycle_id", "open_intent_id", "open_client_order_id",
     "strategy_version_id", "strategy_mode", "exit_policy",
     "entry_setup_type", "entry_regime", "entry_snapshot_hash", "thesis_card_json",
+    "strategy_tag", "strategy_tag_source",
     "initial_sl_px", "current_sl_px", "tp1_px", "current_tp_px",
     "hwm", "lwm", "scale_in_count", "scale_out_phase",
     "close_ts_ms", "close_px", "close_cause", "close_cycle_id", "close_reason",
-    "gross_pnl", "open_fee", "close_fee", "funding_fee", "net_pnl",
+    "pnl_source", "gross_pnl", "open_fee", "close_fee", "funding_fee", "net_pnl",
     "mfe_r", "mae_r", "give_back_r", "exit_efficiency_pct",
     "entry_slippage_bps", "exit_slippage_bps", "state",
 })
@@ -264,9 +268,25 @@ class TraceStore:
             conn = self._connect()
             try:
                 conn.executescript(_DDL)
+                self._migrate_position_lifecycle_columns(conn)
                 conn.commit()
             finally:
                 conn.close()
+
+    @staticmethod
+    def _migrate_position_lifecycle_columns(conn) -> None:
+        """幂等补齐 `position_lifecycle` 新增列（CREATE TABLE IF NOT EXISTS 不会改旧表）。"""
+        existing = {
+            str(row[1])
+            for row in conn.execute("PRAGMA table_info(position_lifecycle)").fetchall()
+        }
+        for col, ddl in (
+            ("strategy_tag", "TEXT"),
+            ("strategy_tag_source", "TEXT"),
+            ("pnl_source", "TEXT"),
+        ):
+            if col not in existing:
+                conn.execute(f"ALTER TABLE position_lifecycle ADD COLUMN {col} {ddl}")
 
     @staticmethod
     def make_cycle_id(account_key: str, as_of_ms: int) -> str:
@@ -655,6 +675,117 @@ class TraceStore:
         fields["state"] = "closed"
         fields.setdefault("close_ts_ms", int(time.time() * 1000))
         self.update_position_lifecycle(position_uid, **fields)
+
+    def backfill_lifecycle_from_ledger(self, trades: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+        """用台账（交易所口径）按 `position_uid` 回填已平仓生命周期的真实财务。
+
+        `gross_pnl/net_pnl/funding_fee` 取交易所实际值；`open_fee/close_fee` 是台账对
+        总手续费的对称拆分（交易所历史接口通常只给合计 `fee`）。回填后 `pnl_source`
+        标为 `ledger_exchange`，与平仓瞬间的价格估算 `estimated_from_prices` 区分。
+        """
+        by_uid: Dict[str, Dict[str, Any]] = {}
+        for t in (trades or []):
+            if not isinstance(t, dict):
+                continue
+            if str(t.get("status") or "").strip().lower() != "closed":
+                continue
+            uid = str(t.get("position_uid") or "").strip()
+            if not uid:
+                continue
+            row: Dict[str, Any] = {}
+            for src, dst in (
+                ("gross_pnl", "gross_pnl"),
+                ("open_fee", "open_fee"),
+                ("close_fee", "close_fee"),
+                ("funding_fee", "funding_fee"),
+                ("net_pnl", "net_pnl"),
+            ):
+                raw = t.get(src)
+                if raw is None and src == "net_pnl":
+                    raw = t.get("pnl")
+                if raw is None:
+                    continue
+                try:
+                    row[dst] = float(raw)
+                except (TypeError, ValueError):
+                    continue
+            if not row:
+                continue
+            try:
+                if t.get("close_px") is not None:
+                    row["close_px"] = float(t["close_px"])
+            except (TypeError, ValueError):
+                pass
+            row["pnl_source"] = "ledger_exchange"
+            by_uid[uid] = row
+
+        updated = 0
+        if not by_uid:
+            return {"updated": 0}
+        with self._lock:
+            conn = self._connect()
+            try:
+                # 已有同源且数值没变的行跳过，避免每次同步都整表重写和刷日志
+                existing = {
+                    str(r["position_uid"]): dict(r)
+                    for r in conn.execute(
+                        "SELECT position_uid, pnl_source, gross_pnl, open_fee, close_fee, "
+                        "funding_fee, net_pnl, close_px FROM position_lifecycle WHERE state = 'closed'"
+                    ).fetchall()
+                }
+                for uid, row in by_uid.items():
+                    cur_row = existing.get(uid)
+                    if cur_row is None:
+                        continue
+                    if all(
+                        (cur_row.get(k) == v) if isinstance(v, (int, float)) and cur_row.get(k) is not None
+                        else cur_row.get(k) == v
+                        for k, v in row.items()
+                    ):
+                        continue
+                    assign = ", ".join(f"{k} = ?" for k in row)
+                    cur = conn.execute(
+                        f"UPDATE position_lifecycle SET {assign} "
+                        "WHERE position_uid = ? AND state = 'closed'",
+                        list(row.values()) + [uid],
+                    )
+                    updated += int(cur.rowcount or 0)
+                conn.commit()
+            finally:
+                conn.close()
+        return {"updated": updated}
+
+    def backfill_lifecycle_identity(self, evidence: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+        """用平仓证据按 `position_uid` 回填生命周期的 setup 标签与来源（仅补空/旧值）。"""
+        updated = 0
+        rows = [e for e in (evidence or []) if isinstance(e, dict) and e.get("position_uid")]
+        if not rows:
+            return {"updated": 0}
+        with self._lock:
+            conn = self._connect()
+            try:
+                for ev in rows:
+                    uid = str(ev.get("position_uid") or "").strip()
+                    tag = str(ev.get("strategy_tag") or "").strip()
+                    src = str(ev.get("strategy_tag_source") or "").strip()
+                    if not tag:
+                        continue
+                    if not src:
+                        # 旧证据没有来源字段：按体制门保守分类（体制不符必是旧兜底标签）
+                        from scripts.trader.close_evidence import classify_legacy_tag_source
+                        src = classify_legacy_tag_source(
+                            strategy_tag=tag, market_regime=ev.get("market_regime"))
+                    cur = conn.execute(
+                        "UPDATE position_lifecycle SET strategy_tag = ?, strategy_tag_source = ? "
+                        "WHERE position_uid = ? AND (strategy_tag_source IS NULL "
+                        "OR strategy_tag_source IN ('legacy_unverified', 'unknown'))",
+                        (tag, src, uid),
+                    )
+                    updated += int(cur.rowcount or 0)
+                conn.commit()
+            finally:
+                conn.close()
+        return {"updated": updated}
 
     def get_open_position(
         self,

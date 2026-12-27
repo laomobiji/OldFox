@@ -227,6 +227,17 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         _init_tp = _cloud_tp or _plan_tp or _default_tp
         if _plan_sl > 0:
             _init_sl = max(_init_sl, _plan_sl) if is_long else min(_init_sl, _plan_sl)
+        # 标签来源与值必须成对：只有量化 setup（6 形态）或双引擎 setup 才算真标签；
+        # 无量化信号时不再伪装成「顺势回踩/阻力抛压」，改用方向默认标签并显式标明来源，
+        # 避免方向默认值被误当成量化 setup 进入分层统计。
+        if _dual_setup == "S4_DONCHIAN_BREAKOUT":
+            _strat_tag, _strat_tag_source = "🚀 S4突破", "dual_engine"
+        elif _dual_setup == "S5_TREND_PULLBACK":
+            _strat_tag, _strat_tag_source = "🌊 S5b回撤", "dual_engine"
+        elif strat_tag and strat_tag != "⚪ 观望":
+            _strat_tag, _strat_tag_source = strat_tag, "quant"
+        else:
+            _strat_tag, _strat_tag_source = ("🌊 顺势做多" if is_long else "⚡ 阻力高空"), "direction_default"
         trackers[pos_key] = {
             "instId": inst_id,
             "name": name,
@@ -236,11 +247,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
             **{key: _entry_plan[key] for key in ENTRY_STRATEGY_FIELDS if _entry_plan.get(key) is not None},
             "decision_source": _decision_source,
             "adopted_role": _adopted_role,
-            "strategy_tag": (
-                "🚀 S4突破" if _dual_setup == "S4_DONCHIAN_BREAKOUT"
-                else ("🌊 S5b回撤" if _dual_setup == "S5_TREND_PULLBACK"
-                      else (strat_tag if strat_tag != "⚪ 观望" else ("🌊 顺势回踩" if is_long else "⚡ 阻力抛压")))
-            ),
+            "strategy_tag": _strat_tag,
+            "strategy_tag_source": _strat_tag_source,
             "market_regime": f.get("market_regime") or "UNKNOWN",
             **({"thesis_card": _thesis_card} if _thesis_card else {}),
             **({"entry_score": _entry_score} if _entry_score is not None else {}),
@@ -311,6 +319,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
                     if isinstance(t.get("thesis_card"), dict) else None
                 ),
                 entry_regime=t.get("market_regime"),
+                strategy_tag=t.get("strategy_tag"),
+                strategy_tag_source=t.get("strategy_tag_source"),
                 thesis_card=t.get("thesis_card"),
                 open_cycle_id=t.get("open_cycle_id"),
                 initial_sl_px=safe_float(t.get("initialStopPx")) or None,

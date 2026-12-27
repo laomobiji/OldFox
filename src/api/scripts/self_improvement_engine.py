@@ -431,7 +431,14 @@ def load_closed_trades(start_time_override: str | None = None):
                     gross = float(t.get("gross_pnl", pnl) or pnl)
                     fee = abs(float(t.get("fee", 0.0) or 0.0))
                     strat = str(t.get("strategy") or "⚡ 趋势")
-                    if strat == "⚡ 阻力高空":
+                    tag_source = str(t.get("strategy_tag_source") or "").strip()
+                    if tag_source in ("quant", "dual_engine") and t.get("strategy_tag"):
+                        # 有量化/双引擎来源的真实 setup 视图优先：不把方向兜底标签当 setup 统计
+                        strat = str(t.get("strategy_tag"))
+                    elif tag_source == "direction_default":
+                        # 方向默认标签保持方向语义，不冒充量化 setup
+                        strat = str(t.get("strategy_tag") or strat)
+                    elif strat == "⚡ 阻力高空":
                         strat = "⚡ 阻力抛压空"
                     reason = str(t.get("exit_reason") or t.get("remark") or "")
 
@@ -447,6 +454,8 @@ def load_closed_trades(start_time_override: str | None = None):
                         "time": c_time,
                         "open_time": t.get("open_time", ""),
                         "strategy": strat,
+                        "strategy_tag": str(t.get("strategy_tag") or ""),
+                        "strategy_tag_source": tag_source or "unknown",
                         "margin": t.get("margin", "--"),
                         "gross_pnl": round(gross, 2),
                         "fee": round(fee, 2),

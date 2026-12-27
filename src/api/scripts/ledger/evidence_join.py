@@ -21,7 +21,7 @@ EVIDENCE_FIELDS = (
     "entry_snapshot",
     "mfe_pct", "mae_pct", "mfe_r", "mae_r", "r_denominator",
     "entry_px", "initial_stop_px", "high_water_mark", "low_water_mark",
-    "policy_version", "policy_hash", "strategy_tag", "scale_out_phase",
+    "policy_version", "policy_hash", "strategy_tag", "strategy_tag_source", "scale_out_phase",
     "decision_source", "adopted_role",
     "thesis_card", "market_regime", "entry_score", "dual_engine_setup",
     "position_uid", "open_cycle_id", "exit_slippage_bps",
@@ -121,6 +121,13 @@ def _apply_evidence(row: Dict[str, Any], evidence: Dict[str, Any]) -> Dict[str, 
         # 只写台账交易所路径从不产出的键；空值不写（避免用 None 覆盖可能存在的历史值）
         if value is not None:
             row[key] = value
+    if not evidence.get("strategy_tag_source") and evidence.get("strategy_tag"):
+        # 旧证据没有来源字段：按体制门保守分类，避免方向兜底标签冒充量化 setup
+        from scripts.trader.close_evidence import classify_legacy_tag_source
+        row["strategy_tag_source"] = classify_legacy_tag_source(
+            strategy_tag=evidence.get("strategy_tag"),
+            market_regime=evidence.get("market_regime"),
+        )
     if evidence.get("closed_at"):
         row["evidence_closed_at"] = evidence["closed_at"]
     exit_cause = str(evidence.get("exit_cause") or "").strip()

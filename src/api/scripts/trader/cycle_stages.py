@@ -49,17 +49,30 @@ def fetch_universe_and_manage_positions(*,
                     if isinstance(tr, dict) and tr.get("position_uid"):
                         try:
                             from astra_backend.trace_store import get_trace_store
+                            from scripts.trader.close_evidence import estimate_close_pnl
                             _ev_sd = _ev_stale if isinstance(_ev_stale, dict) else {}
                             _st_inst = str(tr.get("instId") or _ev_sd.get("inst_id") or "")
+                            _st_px = _px_by_inst.get(_st_inst) or None
+                            _st_factor = next(
+                                (x for x in (all_factors or []) if isinstance(x, dict)
+                                 and str(x.get("instId") or "") == _st_inst),
+                                None,
+                            )
+                            _st_pnl = estimate_close_pnl(
+                                tracker=tr,
+                                exit_px=_st_px,
+                                ct_val=(_st_factor or {}).get("ctVal"),
+                            )
                             get_trace_store().close_position_lifecycle(
                                 tr["position_uid"],
                                 close_cause=str(_ev_sd.get("exit_cause") or "exchange_closed"),
                                 close_reason=str(_ev_sd.get("exit_cause_raw") or "exchange_closed"),
-                                close_px=_px_by_inst.get(_st_inst) or None,
+                                close_px=_st_px,
                                 mfe_r=_ev_sd.get("mfe_r"),
                                 mae_r=_ev_sd.get("mae_r"),
                                 hwm=tr.get("highWaterMark"),
                                 lwm=tr.get("lowWaterMark"),
+                                **_st_pnl,
                             )
                         except Exception:
                             pass
@@ -111,20 +124,27 @@ def fetch_universe_and_manage_positions(*,
                 if isinstance(_tr_closed, dict) and _tr_closed.get("position_uid"):
                     try:
                         from astra_backend.trace_store import get_trace_store
+                        from scripts.trader.close_evidence import estimate_close_pnl
                         _ev_cd = _ev_closed if isinstance(_ev_closed, dict) else {}
+                        _cl_px = float(f.get("price") or 0.0) or None
+                        # 不再把 curr_pos["upl"]（浮动盈亏）当净盈亏：按开/平仓价与合约面值
+                        # 估算毛盈亏和双边手续费，后续台账同步再用交易所真实值覆盖。
+                        _cl_pnl = estimate_close_pnl(
+                            tracker=_tr_closed,
+                            exit_px=_cl_px,
+                            ct_val=f.get("ctVal"),
+                        )
                         get_trace_store().close_position_lifecycle(
                             _tr_closed["position_uid"],
                             close_cause=str(_ev_cd.get("exit_cause") or _exit_cause or "closed"),
                             close_reason=str(_exit_cause or _ev_cd.get("exit_cause_raw") or ""),
-                            close_px=float(f.get("price") or 0.0) or None,
-                            net_pnl=(float(curr_pos.get("upl"))
-                                     if isinstance(curr_pos, dict) and curr_pos.get("upl") is not None
-                                     else None),
+                            close_px=_cl_px,
                             mfe_r=_ev_cd.get("mfe_r"),
                             mae_r=_ev_cd.get("mae_r"),
                             hwm=_tr_closed.get("highWaterMark"),
                             lwm=_tr_closed.get("lowWaterMark"),
                             exit_slippage_bps=_ev_cd.get("exit_slippage_bps"),
+                            **_cl_pnl,
                         )
                     except Exception:
                         pass

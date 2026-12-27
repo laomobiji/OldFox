@@ -604,6 +604,7 @@ def build_lifecycle_ledger():
     )
 
     # 合并排序后将平仓证据旁车字段 join 回平仓行（放在此处以保持 build_okx_trade 纯净）
+    _evidence_rows = []
     try:
         _evidence_rows = load_close_evidence(CLOSE_EVIDENCE_FILE)
         combined_trades, _evidence_stats = enrich_closed_rows_with_evidence(
@@ -630,6 +631,19 @@ def build_lifecycle_ledger():
 
     # 台账原子写成功后同步写入场所状态旁车（读侧容错缺文件）
     _write_sync_status(env)
+
+    # 计量底座回填：用台账交易所真实财务/证据标签补齐已平仓生命周期（fail-soft，不阻断台账）
+    try:
+        from astra_backend.trace_store import get_trace_store
+        # 显式绑定到本模块 DATA_DIR，避免测试/多账户沙箱下写到默认库
+        _ts = get_trace_store(os.path.join(DATA_DIR, "astra_trace.db"))
+        _fin_stats = _ts.backfill_lifecycle_from_ledger(combined_trades)
+        _tag_stats = _ts.backfill_lifecycle_identity(_evidence_rows)
+        if _fin_stats.get("updated") or _tag_stats.get("updated"):
+            print(f"[sync_full_ledger] 生命周期回填: 财务 {_fin_stats.get('updated', 0)} 行, "
+                  f"标签 {_tag_stats.get('updated', 0)} 行")
+    except Exception as _bf_exc:
+        print(f"[sync_full_ledger] 生命周期回填跳过（不影响台账落盘）: {_bf_exc}")
 
     notify_newly_closed_trades(
         existing_closed_ids=existing_closed_ids,
