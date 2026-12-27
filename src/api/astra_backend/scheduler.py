@@ -58,6 +58,8 @@ JOBS = {
     "self_improvement": ("self_improvement_engine.py", None),
     "nightly_backup": ("nightly_backup_and_clean.py", None),
     "daily_system_issues": ("daily_system_issue_summary.py", None),
+    # 盘后复盘：本机小模型写中文复盘（模型不可用时自动降级为纯统计报告）
+    "local_review": ("local_review.py", None),
 }
 
 
@@ -158,6 +160,9 @@ def main() -> None:
             if due_daily(now, "00:00", last["daily_system_issues"]):
                 run_script("daily_system_issues")
                 last["daily_system_issues"] = now
+            if due_daily(now, schedule.get("local_review_time", "20:10"), last["local_review"]):
+                run_script("local_review")
+                last["local_review"] = now
             time.sleep(5)
     finally:
         if lock_guard is not None:
