@@ -862,7 +862,8 @@ def execute_entry_scan(*,
             print(f"[杠杆闸门] {f['name']} AI 裁决杠杆 {ai_decision.get('leverage')}x "
                   f"超出配置区间 [{float(MIN_LEVERAGE or 0):g}x, {float(MAX_LEVERAGE or 0):g}x]，"
                   f"已夹至 {ai_lever:g}x")
-        step_sz = float(f.get("minSz", 1) or 1)
+        min_sz = float(f.get("minSz", 1) or 1)
+        step_sz = float(f.get("lotSz") or min_sz)
 
         # 最小名义面额智能保底：若经过多重折减后保证金略低于 1 张合约门槛，且账户资金完全充足，自动对齐至 1 张面额
         if ai_margin > 0 and ai_lever >= 1.0 and f.get("price", 0) > 0 and ct_val > 0:
@@ -878,7 +879,8 @@ def execute_entry_scan(*,
             ct_val=ct_val, step_sz=step_sz, base_sz=f["sz"],
             usdt_available=usdt_available, actual_sz=actual_sz,
             quantize_size=quantize_size,
-            max_size_within_margin=max_size_within_margin)
+            max_size_within_margin=max_size_within_margin,
+            min_sz=min_sz, allow_zero_base=True)
 
         if actual_sz <= 0:
             ENTRY_OUTCOMES[inst_id] = {"status": "blocked", "reason_code": "size_below_minimum"}

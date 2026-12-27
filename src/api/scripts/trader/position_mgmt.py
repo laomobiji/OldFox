@@ -15,6 +15,13 @@ from astra_backend.editions import active_venue as _active_venue
 from astra_backend.exchanges.base import canonical_base
 
 
+def _fmt_sz(sz: object) -> str:
+    """下单张数定点格式化（`f"{x:g}"` 对 1e-05 量级会吐科学计数法，交易所判非法）。"""
+    from astra_backend.execution.sizing import format_decimal_plain
+
+    return format_decimal_plain(sz)
+
+
 def _atomic_write_json_local(path: str, payload: object) -> None:
     d = os.path.dirname(os.path.abspath(path))
     os.makedirs(d, exist_ok=True)
@@ -261,11 +268,13 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
                 )
                 continue
             close_side = "sell" if pos_side == "long" else "buy"
+            _red_ord_id = ""
+            _red_filled = 0.0
             try:
-                okx_rest.place_order(
+                red_resp = okx_rest.place_order(
                     inst_id,
                     close_side,
-                    f"{reduce_sz:g}",
+                    _fmt_sz(reduce_sz),
                     pos_side=pos_side,
                     td_mode="cross",
                     ord_type="market",
@@ -274,6 +283,34 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             except Exception as red_exc:
                 executed_actions.append(f"[{name}] AI部分减仓失败，仓位保持不变: {red_exc}")
                 continue
+            # 成交回报必须回读：市价减仓可能只部分成交，直接拿"计划减仓量"当成交量会把
+            # 剩余仓位算小，随后重建的云端保护腿覆盖不足（仓位裸奔）。
+            _red_rows = [red_resp] if isinstance(red_resp, dict) else (red_resp if isinstance(red_resp, list) else [])
+            for _rr in _red_rows:
+                if not isinstance(_rr, dict):
+                    continue
+                _sc = _rr.get("sCode")
+                if _sc not in (None, "", "0", 0):
+                    executed_actions.append(f"[{name}] AI部分减仓被拒(sCode={_sc})，仓位保持不变")
+                    _red_filled = -1.0
+                    break
+                _red_ord_id = str(_rr.get("ordId") or _rr.get("orderId") or "")
+                try:
+                    _red_filled = max(_red_filled, float(_rr.get("accFillSz") or _rr.get("filledSize") or 0.0))
+                except (TypeError, ValueError):
+                    pass
+            if _red_filled < 0:
+                continue
+            if _red_filled <= 0 and _red_ord_id and callable(getattr(okx_rest, "order_details", None)):
+                try:
+                    _od_res = okx_rest.order_details(inst_id, _red_ord_id)
+                    if isinstance(_od_res, dict):
+                        _red_filled = float(_od_res.get("accFillSz") or _od_res.get("filledSize") or 0.0)
+                except Exception:
+                    pass
+            if _red_filled > 0:
+                reduce_sz = _red_filled
+                remaining_sz = round(max(0.0, pos_sz - reduce_sz), 8)
             tr_key = f"{inst_id}_{pos_side}"
             tr_cur = trackers.get(tr_key)
             if not isinstance(tr_cur, dict):
@@ -282,13 +319,15 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             tr_cur["reduced_count"] = int(tr_cur.get("reduced_count") or 0) + 1
             tr_cur["last_reduce_at"] = timestamp_full
             tr_cur["entry_sz"] = remaining_sz
+            tr_cur["currentSz"] = remaining_sz
             executed_actions.append(
                 f"[{name}] AI部分减仓 {reduce_pct*100:.0f}% (减 {reduce_sz:g}, 余 {remaining_sz:g}) ({pos_venue.upper()}): {reason}"
             )
-            if callable(ensure_cloud_position_protection):
+            if callable(ensure_cloud_position_protection) and remaining_sz > 0:
                 _tp_val = float(tr_cur.get("takeProfitPx") or 0.0)
                 _sl_val = float(tr_cur.get("trailingStopPx") or tr_cur.get("initialStopPx") or 0.0)
-                if _tp_val > 0 and _sl_val > 0:
+                # 只挂止损腿（无 TP）也属于合法保护，不能因为 tp=0 就跳过重建
+                if _sl_val > 0:
                     try:
                         ensure_cloud_position_protection(
                             inst_id,

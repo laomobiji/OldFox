@@ -298,10 +298,11 @@ def pending_entry_price_orders(
         if str(row.get("status") or "").strip().lower() != "open":
             continue
         initial = row.get("initial") if isinstance(row.get("initial"), Mapping) else {}
-        # 保护腿 / 平仓腿：不是开仓委托
+        # 保护腿 / 平仓腿：不是开仓委托（Gate 实际字段为 is_reduce_only / is_close）
         if str(initial.get("auto_size") or "") in {"close_long", "close_short"}:
             continue
-        if any(str(initial.get(k)).lower() in {"1", "true"} for k in ("close", "reduce_only")):
+        if any(str(src.get(k)).lower() in {"1", "true"} for src in (initial, row)
+               for k in ("close", "reduce_only", "is_reduce_only", "is_close")):
             continue
         if str(row.get("order_type") or "").lower() in {"close-long-order", "close-short-order"}:
             continue

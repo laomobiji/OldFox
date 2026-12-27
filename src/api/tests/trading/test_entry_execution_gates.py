@@ -17,7 +17,7 @@
 import io
 import os
 import unittest
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 from unittest.mock import patch
 
 from scripts import okx_runtime
@@ -246,6 +246,13 @@ class EntryAcceptedTest(unittest.TestCase):
 
     def test_macro_counter_entry_uses_the_same_risk_budget_in_demo_and_live(self):
         settings = {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": "72"}
+        # 风险占比与逆势缩放是 risk_constants 导入期绑定的模块常量，会随本机
+        # trading_settings.json 漂移；钉成代码默认基线，让 1R 预算断言只检验口径一致性。
+        risk_budget = {
+            "scripts.trader.entry_execution.RISK_PER_TRADE_EQUITY_RATIO": 0.02,
+            "scripts.trader.entry_execution.MAX_RISK_PER_TRADE_USDT": 0.0,
+            "scripts.trader.entry_execution.COUNTER_4H_RISK_SCALE": 0.5,
+        }
         for mode in ("demo", "live"):
             h = self._brain(conf=74)
             h.entry_conf_gate = 70
@@ -259,7 +266,9 @@ class EntryAcceptedTest(unittest.TestCase):
             env = okx_runtime.OKXEnvironment(mode, "", "", "")
             with self.subTest(mode=mode), patch.dict(os.environ, settings), patch.object(
                 okx_runtime, "_FROZEN_ENVIRONMENT", env,
-            ):
+            ), ExitStack() as stack:
+                for target, value in risk_budget.items():
+                    stack.enter_context(patch(target, value))
                 h.run()
                 self.assertEqual(len(h.submitted), 1)
                 args, _ = h.submitted[0]

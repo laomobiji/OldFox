@@ -40,6 +40,13 @@ def _size_precision_of(step: float) -> int:
     return len(s.split(".")[1]) if "." in s else 0
 
 
+def _fmt_size_plain(sz: Any) -> str:
+    """下单张数一律走定点十进制：`f"{sz:g}"` 对 0.00001 这类小步长会吐出 `1e-05`，交易所判非法。"""
+    from astra_backend.execution.sizing import format_decimal_plain
+
+    return format_decimal_plain(sz)
+
+
 def execute_scale_out_if_eligible(
     f: Dict[str, Any],
     curr_pos: Dict[str, Any],
@@ -212,7 +219,7 @@ def execute_scale_out_if_eligible(
             res = okx_rest.place_order(
                 inst_id,
                 close_side,
-                f"{close_sz:g}",
+                _fmt_size_plain(close_sz),
                 pos_side=pos_side,
                 td_mode="cross",
                 ord_type="market",
@@ -260,17 +267,33 @@ def execute_scale_out_if_eligible(
         except Exception as cxl_exc:
             print(f"[Scale-Out] 清理 {inst_id} 旧OCO异常（由新保护单覆盖）: {cxl_exc}")
 
-    # 6. 计算保本锁利止损线并为剩余仓位重建云端 OCO（至少覆盖 0.30% 成本并锁定 0.20R 净盈利）
+    # 6. 计算单调保本锁利止损线并为剩余仓位重建云端 OCO（至少覆盖 0.30% 成本并锁定 0.20R 净盈利）
+    #    两条铁律：① 绝不把止损往不利方向挪（已有 trailingStopPx 时取更紧的一侧）；
+    #    ② 若算出的保本线落在现价错侧（多单 SL≥现价 / 空单 SL≤现价），会当根K线立刻被市价扫掉，
+    #       此时退回"更紧且安全"的旧止损，而不是硬套保本线。
+    from astra_backend.execution.sizing import format_decimal_plain
+
     _init_sl_so = float(t.get("initialStopPx") or 0.0)
+    _cur_trail_so = float(t.get("trailingStopPx") or 0.0)
     _r_dist_so = abs(entry_px - _init_sl_so) if (_init_sl_so > 0 and entry_px > 0) else 0.0
     breakeven_cushion = max(0.0030 * entry_px, 0.20 * _r_dist_so)
-    breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    raw_be_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    if _cur_trail_so > 0:
+        breakeven_sl = max(raw_be_sl, _cur_trail_so) if is_long else min(raw_be_sl, _cur_trail_so)
+    else:
+        breakeven_sl = raw_be_sl
+    _sl_safe_side = (cur_px <= 0) or ((breakeven_sl < cur_px) if is_long else (breakeven_sl > cur_px))
+    _fallback_sl = (
+        _cur_trail_so if (_cur_trail_so > 0 and (cur_px <= 0 or ((_cur_trail_so < cur_px) if is_long else (_cur_trail_so > cur_px))))
+        else _init_sl_so
+    )
+    effective_sl_to_place = breakeven_sl if _sl_safe_side else _fallback_sl
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
 
-    if pos_venue == active_venue and ensure_cloud_position_protection and take_profit_px > 0:
+    if pos_venue == active_venue and ensure_cloud_position_protection and take_profit_px > 0 and effective_sl_to_place > 0:
         try:
             ensure_cloud_position_protection(
-                inst_id, pos_side, remaining_sz, take_profit_px, breakeven_sl
+                inst_id, pos_side, remaining_sz, take_profit_px, effective_sl_to_place
             )
         except Exception as oco_exc:
             print(f"[Scale-Out] 剩余仓位云端保护更新异常: {oco_exc}")
@@ -279,10 +302,11 @@ def execute_scale_out_if_eligible(
     t["scale_out_phase"] = 1
     t["scale_out_tp"] = None
     t["currentSz"] = remaining_sz
-    t["trailingStopPx"] = breakeven_sl
+    if _sl_safe_side and effective_sl_to_place > 0:
+        t["trailingStopPx"] = effective_sl_to_place
     t["scale_count"] = 999  # 永久互斥锁定金字塔加仓
     t["stage_desc"] = (f"已分批止盈{ratio*100:.0f}% (余仓保证金 ~{_margin_of(remaining_sz):.2f}U"
-                       f" · 保本止损 {breakeven_sl})")
+                       f" · 保本止损 {effective_sl_to_place})")
 
     # 8. 记录平仓台账与通知
     realized_pnl = close_sz * ct_val * (cur_px - entry_px if is_long else entry_px - cur_px)
@@ -384,35 +408,44 @@ def _finalize_scale_out_after_leg_fill(
                else close_sz * _cv * exit_px * TAKER_FEE_RATE)
 
     _init_sl_leg = float(t.get("initialStopPx") or 0.0)
+    _cur_trail_leg = float(t.get("trailingStopPx") or 0.0)
     _r_dist_leg = abs(entry_px - _init_sl_leg) if (_init_sl_leg > 0 and entry_px > 0) else 0.0
     breakeven_cushion = max(0.0030 * entry_px, 0.20 * _r_dist_leg)
-    breakeven_sl = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    raw_be_leg = round((entry_px + breakeven_cushion) if is_long else (entry_px - breakeven_cushion), px_prec)
+    # 单调：已上移过的 trailingStopPx 绝不被保本线拉回
+    breakeven_sl = ((max(raw_be_leg, _cur_trail_leg) if is_long else min(raw_be_leg, _cur_trail_leg))
+                    if _cur_trail_leg > 0 else raw_be_leg)
+    # 严禁把保本止损放到现价错侧（多单 sl≥现价 / 空单 sl≤现价 会立刻市价止损）
+    _sl_safe_leg = cur_px <= 0 or ((breakeven_sl < cur_px) if is_long else (breakeven_sl > cur_px))
+    effective_sl_leg = breakeven_sl if _sl_safe_leg else float(
+        t.get("trailingStopPx") or t.get("initialStopPx") or breakeven_sl)
     take_profit_px = float(t.get("takeProfitPx", 0.0) or 0.0)
-    if ensure_cloud_position_protection and take_profit_px > 0:
+    if ensure_cloud_position_protection and take_profit_px > 0 and effective_sl_leg > 0:
         try:
-            ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, breakeven_sl)
+            ensure_cloud_position_protection(inst_id, pos_side, pos_sz, take_profit_px, effective_sl_leg)
         except Exception as exc:
             print(f"[Scale-Out] 腿成交后云端保护更新异常: {exc}")
 
     # 余仓止损同步：若交易所仍挂着已建立的余仓保护单，将止损触发价同步推进至保本位
-    if okx_rest:
+    if okx_rest and _sl_safe_leg and effective_sl_leg > 0:
         try:
             from scripts.trader.cloud_protection import sync_cloud_algo_stop
-            sync_cloud_algo_stop(inst_id, pos_side, breakeven_sl, reason="首批止盈后余仓移损保本", okx_rest=okx_rest)
+            sync_cloud_algo_stop(inst_id, pos_side, effective_sl_leg, reason="首批止盈后余仓移损保本", okx_rest=okx_rest)
         except Exception as sync_exc:
             print(f"[Scale-Out] 腿成交后余仓云端保本止损修改异常: {sync_exc}")
 
     t["scale_out_phase"] = 1
     t["scale_out_tp"] = None
     t["currentSz"] = pos_sz
-    t["trailingStopPx"] = breakeven_sl
+    if _sl_safe_leg and effective_sl_leg > 0:
+        t["trailingStopPx"] = effective_sl_leg
     t["scale_count"] = 999
     t["stage_desc"] = (f"已分批止盈{ratio*100:.0f}% (交易所侧腿成交 · 余仓保证金 "
-                       f"~{round(pos_sz * _cv * cur_px / _lever, 2)}U · 保本止损 {breakeven_sl})")
+                       f"~{round(pos_sz * _cv * cur_px / _lever, 2)}U · 保本止损 {effective_sl_leg})")
 
     msg = (f"[{name}] 🎯 首批止盈腿已在交易所成交（{ratio*100:.0f}% · 约 "
            f"{close_sz:g} 张），锁定盈利 +{realized_pnl:.2f}U；"
-           f"余仓保本止损推进至 {breakeven_sl}")
+           f"余仓保本止损推进至 {effective_sl_leg}")
     executed_actions.append(msg)
 
     _append_scale_out_event({
@@ -421,7 +454,7 @@ def _finalize_scale_out_after_leg_fill(
         "ratio": ratio, "entry_sz": entry_sz, "close_sz": close_sz, "remaining_sz": pos_sz,
         "entry_px": entry_px, "exit_px": exit_px, "tp1_px": tp1_px,
         "realized_pnl": round(realized_pnl, 4), "fee": round(fee_val, 4),
-        "breakeven_sl": breakeven_sl,
+        "breakeven_sl": effective_sl_leg,
         "venue": str(curr_pos.get("venue") or curr_pos.get("exchange") or _active_venue()).lower(),
     })
 

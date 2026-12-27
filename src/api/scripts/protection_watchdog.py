@@ -50,12 +50,24 @@ __all__ = [
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    prev_stat = None
+    try:
+        if path.exists():
+            prev_stat = path.stat()
+    except OSError:
+        prev_stat = None
     fd, tmp = tempfile.mkstemp(prefix="." + path.name + "-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, ensure_ascii=False, indent=2)
             fh.flush()
             os.fsync(fh.fileno())
+        if prev_stat is not None:
+            # mkstemp 建的是 0600，直接 replace 会悄悄改掉数据文件权限（别的进程读不到）
+            try:
+                os.chmod(tmp, prev_stat.st_mode & 0o777)
+            except OSError:
+                pass
         os.replace(tmp, path)
     except Exception:
         try:
@@ -65,14 +77,23 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
         raise
 
 
-def _load_json_dict(path: Path) -> Dict[str, Any]:
+def _load_json_dict_checked(path: Path) -> Tuple[Dict[str, Any], bool]:
+    """读 trackers/state；第二个返回值表示「内容可信」。
+
+    文件不存在视为可信的空（首次运行），但**存在却读不出来**必须标记不可信：
+    调用方据此禁止回写，否则会把保护记录整份抹掉，仓位直接裸奔。
+    """
     if not path.exists():
-        return {}
+        return {}, True
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
     except Exception:
-        return {}
+        return {}, False
+    return (raw, True) if isinstance(raw, dict) else ({}, False)
+
+
+def _load_json_dict(path: Path) -> Dict[str, Any]:
+    return _load_json_dict_checked(path)[0]
 
 
 def _find_tracker(
@@ -349,11 +370,20 @@ def run_protection_watchdog(
     if okx_rest_mod is None:
         from scripts import okx_rest as okx_rest_mod  # type: ignore[assignment]
 
-    trackers = (
-        dict(load_trackers_fn())
-        if load_trackers_fn is not None
-        else _load_json_dict(tr_path)
-    )
+    trackers: Dict[str, Any] = {}
+    trackers_readable = True
+    trackers_load_error: Optional[str] = None
+    if load_trackers_fn is not None:
+        try:
+            trackers = dict(load_trackers_fn())
+        except Exception as exc:
+            # 读不出来 = 不可信：本轮只做修复，绝不回写（否则空字典会覆盖掉保护记录）
+            trackers, trackers_readable = {}, False
+            trackers_load_error = f"load_trackers_fn failed: {type(exc).__name__}: {exc}"
+    else:
+        trackers, trackers_readable = _load_json_dict_checked(tr_path)
+        if not trackers_readable:
+            trackers_load_error = f"unreadable tracker file: {tr_path}"
     if ensure_protection_fn is None:
         def _default_ensure(
             inst_id: str,
@@ -410,6 +440,8 @@ def run_protection_watchdog(
     checked = 0
     trackers_dirty = False
     renewed_ids: set[str] = set()
+    if trackers_load_error:
+        warnings.append("trackers_unreadable:" + trackers_load_error)
 
     # 先回收超额重复腿：读取层历史上漏判过部分张数腿，导致同标的堆积多套 OCO。
     # 不先清理会让覆盖率恒 >100%，且 Gateway 价格委托条数额度被白白占满。
@@ -539,7 +571,11 @@ def run_protection_watchdog(
             errors.append(f"orphan_purge_failed:{exc}")
 
     if trackers_dirty:
-        if save_trackers_fn is not None:
+        if not trackers_readable:
+            # 关键护栏：文件损坏/读失败时禁止回写。用空字典覆盖会把保护腿记录抹掉，
+            # 下一轮巡检就"看不见"已有 OCO，重复补腿并撞 OrderOverLimit。
+            warnings.append("trackers_unreadable_writeback_skipped")
+        elif save_trackers_fn is not None:
             save_trackers_fn(trackers)
         else:
             _atomic_write_json(tr_path, trackers)

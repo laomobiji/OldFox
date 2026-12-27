@@ -65,6 +65,22 @@ class PendingEntryPriceOrdersTest(unittest.TestCase):
         out, _ = _call(rows)
         self.assertEqual(out, [], "保护腿/已结束委托都不是在途开仓单")
 
+    def test_gate_is_reduce_only_protective_legs_are_ignored(self):
+        """Gate 实际返回的是 ``is_reduce_only``/``is_close``，空仓的止盈止损腿不能被当成在途多单。"""
+        rows = [
+            {"id": 31, "status": "open", "order_type": "", "create_time": 1700000002,
+             "initial": {"contract": "SOL_USDT", "size": 55, "price": "0",
+                         "is_reduce_only": True, "is_close": False, "auto_size": ""}},
+            {"id": 32, "status": "open", "order_type": "",
+             "initial": {"contract": "ETH_USDT", "size": 10, "price": "0",
+                         "is_reduce_only": False, "is_close": True}},
+            {"id": 33, "status": "open", "order_type": "",
+             "initial": {"contract": "BTC_USDT", "size": 2, "price": "50000",
+                         "is_reduce_only": False, "is_close": False}},
+        ]
+        out, _ = _call(rows)
+        self.assertEqual([row["instId"] for row in out], ["BTC_USDT"])
+
     def test_inst_filter_is_forwarded_to_the_venue(self):
         out, adapter = _call([], inst_id="BTC_USDT")
         self.assertEqual(out, [])

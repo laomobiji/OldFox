@@ -26,6 +26,22 @@ def _match_known_cid(order_cid: str, known_cids: Dict[str, Dict[str, Any]]) -> O
             return cid
     return None
 
+
+# 撤单报错里这些文本表示"单子已经终结/不存在"——不是撤单失败，不该 fail-closed 拦整个周期。
+# 只收窄到明确的终态语义，避免把真实的网络/权限错误也当成功。
+_TERMINAL_CANCEL_TOKENS = (
+    "order_not_found", "order not found", "not found", "order_not_exist", "order does not exist",
+    "order_finished", "order finished", "already finished", "already filled", "order filled",
+    "already canceled", "already cancelled", "order_closed", "order closed",
+    "51400", "51401", "-2011", "40006", "40007",
+)
+
+
+def _is_terminal_cancel_error(exc: Exception) -> bool:
+    """撤单报错是否只是"该单已终结"，而非真正的失败。"""
+    text = str(exc).lower()
+    return any(tok in text for tok in _TERMINAL_CANCEL_TOKENS)
+
 try:
     from scripts.risk_constants import LIMIT_ORDER_TTL_MINUTES, LIMIT_ORDER_DRIFT_ATR
 except Exception:
@@ -70,6 +86,9 @@ def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
         try:
             okx_rest.cancel_order(inst_id, order_id)
         except Exception as exc:
+            if _is_terminal_cancel_error(exc):
+                print(f"[挂单生命周期管理] 超时挂单撤单前已终结（忽略非致命错误）: {inst_id}/{order_id}: {exc}")
+                continue
             return False, f"failed to cancel stale order {inst_id}/{order_id}: {exc}"
         print(f"[挂单生命周期管理] 自动撤销超时挂单: {inst_id} (ordId={order_id}, state={state})")
 
@@ -139,6 +158,9 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         try:
             okx_rest.cancel_order(inst_id, ord_id)
         except Exception as exc:
+            if _is_terminal_cancel_error(exc):
+                print(f"[挂单对账] 孤儿单撤单前已终结（按已撤销处理）instId={inst_id} ordId={ord_id}: {exc}")
+                return True
             print(f"[挂单对账] warn 撤销失败 instId={inst_id} ordId={ord_id}: {exc} → fail-closed，本周期禁止新增下单")
             return False
         print(f"[挂单对账] 撤销孤儿单 instId={inst_id} ordId={ord_id} side={side} 原因={reason}")

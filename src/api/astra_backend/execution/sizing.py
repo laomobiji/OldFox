@@ -1,7 +1,8 @@
 """Position sizing, risk budgeting, and margin constraints."""
 from __future__ import annotations
 import math
-from typing import Optional
+from decimal import Decimal, InvalidOperation
+from typing import Any, Optional
 
 from scripts import risk_constants as rc
 from scripts.risk_constants import (
@@ -11,6 +12,43 @@ from scripts.risk_constants import (
     effective_daily_loss_limit,
     effective_single_asset_margin,
 )
+
+
+def format_decimal_plain(value: Any, *, places: Optional[int] = None) -> str:
+    """把价格/张数/触发价格式化成**纯十进制**字符串，永不输出科学计数法。
+
+    交易所只认 `0.0000123`，而 Python 的 `str(1.23e-05)` 给出 `'1.23e-05'`，
+    `str(Decimal('1.23E-5'))` 同样带 E——小币种（PEPE/SHIB 这类）下单会直接
+    被 Gate/OKX 判参数非法。所有对外价格字段必须走这里。
+    """
+    if value is None:
+        raise ValueError("format_decimal_plain: value is None")
+    if isinstance(value, Decimal):
+        dec = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            raise ValueError("format_decimal_plain: empty string")
+        try:
+            dec = Decimal(raw)
+        except InvalidOperation as exc:
+            raise ValueError(f"format_decimal_plain: not a number: {value!r}") from exc
+    else:
+        num = float(value)
+        if not math.isfinite(num):
+            raise ValueError(f"format_decimal_plain: non-finite: {value!r}")
+        # repr 是最短往返表示，避免 0.1 被展开成 0.1000000000000000055
+        dec = Decimal(repr(num))
+    if not dec.is_finite():
+        raise ValueError(f"format_decimal_plain: non-finite: {value!r}")
+    if places is not None:
+        dec = dec.quantize(Decimal(1).scaleb(-int(places)))
+    text = format(dec, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    if text in ("", "-", "-0", "0E-0"):
+        text = "0"
+    return text
 
 
 def effective_risk_per_trade(pool_risk_usd: float = 0.0, usdt_available: Optional[float] = None) -> float:

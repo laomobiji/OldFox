@@ -246,9 +246,18 @@ def _build_pool_entry(
     tick_size: str,
     min_sz: str,
     ct_val: float,
+    *,
+    lot_sz: Any = None,
+    min_notional: Any = 0.0,
 ) -> dict[str, Any]:
     tier = evaluate_instrument_tier(inst_id, base)
     profile = TIER_PROFILES[tier]
+    # lotSz（步长）与 minSz（最小手数）是两个独立约束：Gate 的 order_size_step 才是步长，
+    # order_size_min 只是下限。只按 minSz 取整会下出不合步长的量被交易所拒单。
+    try:
+        _min_notional = float(min_notional or 0.0)
+    except (TypeError, ValueError):
+        _min_notional = 0.0
     return {
         "instId": inst_id,
         "name": base,
@@ -262,6 +271,8 @@ def _build_pool_entry(
         "ctVal": float(ct_val or 1.0),
         "tickSz": tick_size,
         "minSz": min_sz,
+        "lotSz": str(lot_sz if lot_sz not in (None, "") else min_sz),
+        "minNotional": _min_notional,
         "risk_per_trade_usd": 0.0,
     }
 
@@ -270,12 +281,14 @@ def from_okx_instrument(raw: dict[str, Any]) -> dict[str, Any]:
     inst_id = str(raw.get("instId", "")).upper()
     base = str(raw.get("baseCcy") or inst_id.split("-", 1)[0]).upper()
     tick_size = str(raw.get("tickSz") or "0.0001")
+    min_sz = str(raw.get("minSz") or "1")
     return _build_pool_entry(
         inst_id=inst_id,
         base=base,
         tick_size=tick_size,
-        min_sz=str(raw.get("minSz") or "1"),
+        min_sz=min_sz,
         ct_val=float(raw.get("ctVal") or 1.0),
+        lot_sz=str(raw.get("lotSz") or min_sz),
     )
 
 
@@ -283,12 +296,15 @@ def from_gate_contract(raw: dict[str, Any]) -> dict[str, Any]:
     inst_id = str(raw.get("name", "")).upper()
     base = inst_id.split("_", 1)[0] if "_" in inst_id else inst_id
     tick_size = str(raw.get("order_price_round") or "0.0001")
+    min_sz = str(raw.get("order_size_min") or "1")
+    _step = raw.get("order_size_step")
     return _build_pool_entry(
         inst_id=inst_id,
         base=base,
         tick_size=tick_size,
-        min_sz=str(raw.get("order_size_min") or "1"),
+        min_sz=min_sz,
         ct_val=float(raw.get("quanto_multiplier") or 1.0),
+        lot_sz=_fmt_decimal_step(_step, min_sz) if _step not in (None, "") else min_sz,
     )
 
 
@@ -300,20 +316,33 @@ def from_binance_symbol(raw: dict[str, Any]) -> dict[str, Any]:
         base = inst_id[:-4] if inst_id.endswith("USDT") and len(inst_id) > 4 else inst_id
     tick_raw = raw.get("tickSize") or raw.get("tickSz") or "0.0001"
     min_raw = raw.get("minQty") or raw.get("minSz") or "0.001"
+    step_raw = raw.get("stepSize") or raw.get("lotSz") or None
+    min_notional_raw: Any = raw.get("minNotional") or 0.0
     for flt in raw.get("filters") or []:
         if not isinstance(flt, dict):
             continue
         ft = flt.get("filterType")
         if ft == "PRICE_FILTER" and flt.get("tickSize"):
             tick_raw = flt["tickSize"]
-        elif ft == "LOT_SIZE" and flt.get("minQty"):
-            min_raw = flt["minQty"]
+        elif ft == "LOT_SIZE":
+            if flt.get("minQty"):
+                min_raw = flt["minQty"]
+            if flt.get("stepSize"):
+                step_raw = flt["stepSize"]
+        elif ft in ("MIN_NOTIONAL", "NOTIONAL"):
+            if flt.get("notional") is not None:
+                min_notional_raw = flt["notional"]
+            elif flt.get("minNotional") is not None:
+                min_notional_raw = flt["minNotional"]
+    _min_fmt = _fmt_decimal_step(min_raw, "0.001")
     return _build_pool_entry(
         inst_id=inst_id,
         base=base,
         tick_size=_fmt_decimal_step(tick_raw, "0.0001"),
-        min_sz=_fmt_decimal_step(min_raw, "0.001"),
+        min_sz=_min_fmt,
         ct_val=float(raw.get("ctVal") or 1.0),
+        lot_sz=_fmt_decimal_step(step_raw, _min_fmt) if step_raw is not None else _min_fmt,
+        min_notional=min_notional_raw,
     )
 
 
@@ -329,6 +358,7 @@ def from_exchange_spec(spec: Any) -> dict[str, Any]:
         base = inst_id[:-4]
     tick_size = _fmt_decimal_step(getattr(spec, "tick_size", 0.0001), "0.0001")
     min_sz = _fmt_decimal_step(getattr(spec, "min_size", 1.0), "1")
+    _raw_step = getattr(spec, "step_size", None) or getattr(spec, "lot_size", None)
     ct_val = float(getattr(spec, "ct_val", 1.0) or 1.0)
     return _build_pool_entry(
         inst_id=inst_id,
@@ -336,6 +366,8 @@ def from_exchange_spec(spec: Any) -> dict[str, Any]:
         tick_size=tick_size,
         min_sz=min_sz,
         ct_val=ct_val,
+        lot_sz=_fmt_decimal_step(_raw_step, min_sz) if _raw_step is not None else min_sz,
+        min_notional=getattr(spec, "min_notional", 0.0) or 0.0,
     )
 
 

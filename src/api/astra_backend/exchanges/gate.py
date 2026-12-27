@@ -15,6 +15,7 @@ from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from astra_backend import broker_attribution
 from astra_backend.editions import exchange_http_proxy
+from astra_backend.execution.sizing import format_decimal_plain
 from .base import (
     BaseExchangeAdapter,
     ExchangeCapabilities,
@@ -615,7 +616,8 @@ class GateAdapter(BaseExchangeAdapter):
         long_side = str(side).lower() in ("long", "buy", "b")
         order: Dict[str, Any] = {
             "contract": inst,
-            "price": "0" if price is None else str(price),
+            # 价格必须纯十进制：str(1.23e-05) 会带指数，Gate 判参数非法（小币种必踩）
+            "price": "0" if price is None else format_decimal_plain(price),
             "tif": "ioc" if price is None else tif,
             "text": gate_order_text(text),
         }
@@ -634,7 +636,7 @@ class GateAdapter(BaseExchangeAdapter):
                     raise ExchangeCapabilityError(
                         f"Gate {inst} decimal amount is not allowed for this contract spec"
                     )
-                order["amount"] = str(amt if long_side else -amt)
+                order["amount"] = format_decimal_plain(amt if long_side else -amt)
             else:
                 n = int(round(abs(contracts)))
                 if n <= 0:
@@ -670,7 +672,7 @@ class GateAdapter(BaseExchangeAdapter):
     ) -> Any:
         body: Dict[str, Any] = {}
         if price is not None:
-            body["price"] = str(price)
+            body["price"] = format_decimal_plain(price)
         if size is not None:
             body["size"] = int(size)
         return self.signed_request(
@@ -878,7 +880,7 @@ class GateAdapter(BaseExchangeAdapter):
             "trigger": {
                 "strategy_type": 0,
                 "price_type": int(price_type),
-                "price": str(trigger_px),
+                "price": format_decimal_plain(trigger_px),
                 "rule": int(rule),
                 "expiration": int(expiration),
             },
@@ -929,11 +931,11 @@ class GateAdapter(BaseExchangeAdapter):
             raise ExchangeCapabilityError(f"invalid auto_size={auto_size!r}")
         body: Dict[str, Any] = {"order_id": str(order_id)}
         if trigger_price is not None:
-            body["trigger_price"] = str(Decimal(str(trigger_price)))
+            body["trigger_price"] = format_decimal_plain(trigger_price)
         if price_type is not None:
             body["price_type"] = int(price_type)
         if amount is not None and str(amount).strip() != "":
-            body["amount"] = str(Decimal(str(amount)))
+            body["amount"] = format_decimal_plain(amount)
         elif size is not None:
             body["size"] = int(size)
         if auto_size is not None:
