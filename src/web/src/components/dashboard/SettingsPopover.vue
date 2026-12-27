@@ -67,7 +67,7 @@ onBeforeUnmount(() => {
         :id="panelId"
         ref="panel"
         tabindex="-1"
-        class="float-panel absolute end-0 top-10 w-64 max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto p-3 outline-none"
+        class="float-panel absolute end-0 top-full mt-6 z-[var(--z-dialog)] w-64 max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto p-3 outline-none"
         role="dialog"
         :aria-label="t('dash.shell.settings.title')"
       >
