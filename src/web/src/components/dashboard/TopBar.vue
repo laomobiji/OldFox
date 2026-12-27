@@ -140,6 +140,23 @@ function go(path: string) {
             />
           </button>
 
+          <button
+            type="button"
+            class="relative inline-flex items-center gap-1.5 shrink-0 h-full px-2.5 xl:px-3 text-sm font-medium cursor-pointer transition-colors whitespace-nowrap"
+            :class="route.path === '/cockpit'
+              ? 'text-[var(--ink-strong)] font-semibold'
+              : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'"
+            :aria-current="route.path === '/cockpit' ? 'page' : undefined"
+            @click="go('/cockpit')"
+          >
+            <span>{{ t('nav.cockpit') }}</span>
+            <span
+              class="absolute inset-x-2.5 xl:inset-x-3 bottom-3 h-0.5 rounded-full bg-[var(--ds-color-brand)] transition-[transform,opacity] duration-150 origin-center"
+              :class="route.path === '/cockpit' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-0'"
+              aria-hidden="true"
+            />
+          </button>
+
         </nav>
       </div>
 

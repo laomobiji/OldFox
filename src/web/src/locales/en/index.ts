@@ -5,6 +5,7 @@ import { enDash } from './dash';
 import { enAdmin } from './admin';
 import { enDocs } from './docs';
 import { enUser } from './user';
+import { enCockpit } from './cockpit';
 
 export const enUS = {
   ...enCommon,
@@ -14,4 +15,5 @@ export const enUS = {
   admin: enAdmin,
   docs: enDocs,
   user: enUser,
+  cockpit: enCockpit,
 };

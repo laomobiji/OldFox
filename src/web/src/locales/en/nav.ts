@@ -1,4 +1,5 @@
 export const enNav = {
+  cockpit: 'Cockpit',
   tabs: {
     matrix: 'Dashboard',
     radar: 'AI Decisions',

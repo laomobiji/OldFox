@@ -1,5 +1,6 @@
 /** 导航与页面标题文案（中文）—— 前台 5 tab + 后台 AI-First 2 组 6 项，与路由一一对应 */
 export const zhNav = {
+  cockpit: '座舱',
   tabs: {
     matrix: '实盘看板',
     radar: 'AI 决策',

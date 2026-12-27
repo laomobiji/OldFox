@@ -10,12 +10,13 @@ import { editionState } from '../config/edition'
  * 前台 6 条 path 全部映射 DashboardLayout，meta.tab 区分视图。
  */
 const routes: RouteRecordRaw[] = [
-  { path: '/', name: 'dashboard-home', component: () => import('../layouts/DashboardLayout.vue'), meta: { isPublic: true, tab: 'trading' } },
+  { path: '/', redirect: (to) => ({ path: '/cockpit', query: to.query, hash: to.hash }) },
   { path: '/trading', name: 'dashboard-trading', component: () => import('../layouts/DashboardLayout.vue'), meta: { isPublic: true, tab: 'trading' } },
   { path: '/factors', name: 'dashboard-factors', component: () => import('../layouts/DashboardLayout.vue'), meta: { isPublic: true, tab: 'factors' } },
   { path: '/news', name: 'dashboard-news', component: () => import('../layouts/DashboardLayout.vue'), meta: { isPublic: true, tab: 'news' } },
   { path: '/lab', name: 'dashboard-lab', component: () => import('../layouts/DashboardLayout.vue'), meta: { isPublic: true, tab: 'lab' } },
   { path: '/history', name: 'dashboard-history', component: () => import('../layouts/DashboardLayout.vue'), meta: { isPublic: true, tab: 'history' } },
+  { path: '/cockpit', name: 'cockpit', component: () => import('../views/cockpit/CockpitView.vue'), meta: { isPublic: true } },
   { path: '/docs', name: 'docs', component: () => import('../views/docs/DocsView.vue'), meta: { isPublic: true } },
   { path: '/doc', redirect: '/docs' },
   {
@@ -199,6 +200,12 @@ const PUBLIC_ROUTE_SEO: Record<string, PublicRouteSeoMeta> = {
     description:
       '了解如何部署老狐狸 OldFox、连接 Gate 模拟盘或实盘、配置风控参数，并通过后台 AI 助手预览、审批和回滚策略变更。',
     image: '/images/v920_cot_drawer.png',
+  },
+  '/cockpit': {
+    title: '交易座舱 | 老狐狸 OldFox',
+    description:
+      '老狐狸 OldFox 交易座舱：全屏 HUD 视图，用真实账户权益、持仓保护、因子信号与链路健康度驱动线框核心动效。',
+    image: '/images/dashboard_preview.png',
   },
 }
 

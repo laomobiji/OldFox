@@ -467,6 +467,7 @@ def docs_images(img_name: str):
 @router.api_route("/lab", methods=["GET", "HEAD"], include_in_schema=False)
 @router.api_route("/history", methods=["GET", "HEAD"], include_in_schema=False)
 @router.api_route("/docs", methods=["GET", "HEAD"], include_in_schema=False)
+@router.api_route("/cockpit", methods=["GET", "HEAD"], include_in_schema=False)
 def serve_vue_spa_subroutes(request: Request = None) -> Response:
     route_path = request.url.path if request is not None else "/trading"
     vue_index = VUE_DIST / "index.html"
