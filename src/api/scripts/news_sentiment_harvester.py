@@ -584,7 +584,7 @@ def fetch_and_analyze_news_sentiment():
         "updated_at": now_str,
         # 数据源可用性只认**可展示**的快讯源；只剩官方运营公告不算「有舆情」。
         "source_available": bool(parsed_news),
-        "source_reason": ("Cointelegraph/CoinDesk 加密快讯 + 金十数据宏观要闻 + OKX Rubik 账户多空比" if parsed_news
+        "source_reason": ("Cointelegraph/CoinDesk 加密快讯 + 金十数据宏观要闻 + Gate 多空账户比" if parsed_news
                           else "金十数据/宏观快讯拉取失败，显示缺失而非中性"),
         "macro_sentiment": macro_env,
         "overall_score": overall_score,

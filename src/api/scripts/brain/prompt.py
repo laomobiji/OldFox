@@ -103,7 +103,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
                 pass
     market_lines = ["【行情矩阵精简说明】仅对持仓/挂单/近4H意图/强信号及 BTC/ETH 等焦点标的展开全量7梯队因子；"
                     "其余标的仅给摘要，默认 WAIT，不得据此开仓"]
-    # 焦点标的：持仓/挂单/近意图必选，其余按宏观基准 > 强信号 > 波动幅度取前 8 个
+    # 焦点标的：持仓/挂单/近意图必选，其余按宏观基准 > 强信号 > 波动幅度取前 12 个
     _must_focus = set(_recent_intents_by_inst.keys())
     for _ap in (active_positions_detail or []):
         if isinstance(_ap, dict) and _ap.get("instId"):
@@ -127,7 +127,7 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
             _chg = 0.0
         _focus_candidates.append((_score, _chg, _sid))
     _focus_insts = set(_must_focus) | {
-        _sid for _, _, _sid in sorted(_focus_candidates, reverse=True)[:max(0, 8 - len(_must_focus))]
+        _sid for _, _, _sid in sorted(_focus_candidates, reverse=True)[:max(0, 12 - len(_must_focus))]
     }
     # 全市场大盘广度哨兵（纯内联遍历 packages，兼容隔离 AST exec 单测）
     _btc_state, _eth_state = "--", "--"
