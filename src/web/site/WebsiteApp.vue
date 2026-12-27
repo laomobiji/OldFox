@@ -247,16 +247,23 @@ async function copyText(text: string, key: string) {
 
 function scrollTo(id: string) {
   closeMenu()
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  document.getElementById(id)?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
 }
 
 const heroVisual = ref<HTMLElement | null>(null)
 let revealObserver: IntersectionObserver | undefined
+let motionQuery: MediaQueryList | null = null
+let reducedMotion = false
+
+function syncReduced() {
+  reducedMotion = motionQuery?.matches ?? false
+  if (reducedMotion) resetHeroTilt()
+}
 
 /** 首屏视觉随鼠标轻微倾斜，浮动标签产生视差 */
 function handleHeroMove(event: PointerEvent) {
   const el = heroVisual.value
-  if (!el || event.pointerType === 'touch') return
+  if (!el || reducedMotion || event.pointerType === 'touch') return
   const rect = el.getBoundingClientRect()
   const x = (event.clientX - rect.left) / rect.width - 0.5
   const y = (event.clientY - rect.top) / rect.height - 0.5
@@ -278,7 +285,7 @@ function resetHeroTilt() {
 /** 卡片跟随指针的 Spotlight 高光 */
 function handleGlow(event: PointerEvent) {
   const target = event.currentTarget as HTMLElement | null
-  if (!target) return
+  if (!target || reducedMotion || event.pointerType === 'touch') return
   const rect = target.getBoundingClientRect()
   target.style.setProperty('--mx', `${event.clientX - rect.left}px`)
   target.style.setProperty('--my', `${event.clientY - rect.top}px`)
@@ -287,8 +294,7 @@ function handleGlow(event: PointerEvent) {
 /** Magnetic Button：主按钮随指针轻微位移（幅度 ≤5px） */
 function handleMagnetic(event: PointerEvent) {
   const target = event.currentTarget as HTMLElement | null
-  if (!target || event.pointerType === 'touch') return
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (!target || reducedMotion || event.pointerType === 'touch') return
   const rect = target.getBoundingClientRect()
   const x = (event.clientX - rect.left) / rect.width - 0.5
   const y = (event.clientY - rect.top) / rect.height - 0.5
@@ -304,6 +310,11 @@ function resetMagnetic(event: PointerEvent) {
 }
 
 onMounted(() => {
+  if (typeof window.matchMedia === 'function') {
+    motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    syncReduced()
+    motionQuery.addEventListener('change', syncReduced)
+  }
   document.documentElement.classList.add('site-ready')
 
   if (typeof IntersectionObserver !== 'undefined') {
@@ -327,6 +338,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (copyTimer) clearTimeout(copyTimer)
   revealObserver?.disconnect()
+  motionQuery?.removeEventListener('change', syncReduced)
 })
 </script>
 

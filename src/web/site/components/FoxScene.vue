@@ -4,6 +4,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 const scene = ref<HTMLElement | null>(null)
 const isVisible = ref(true)
 let reduceMotion: MediaQueryList | undefined
+let reduced = false
 let observer: IntersectionObserver | undefined
 
 function resetPerspective() {
@@ -11,18 +12,25 @@ function resetPerspective() {
   scene.value?.style.setProperty('--fox-pitch', '0deg')
 }
 
+function syncReduced() {
+  reduced = reduceMotion?.matches ?? false
+  if (reduced) resetPerspective()
+}
+
 function followPointer(event: PointerEvent) {
-  if (reduceMotion?.matches || event.pointerType === 'touch' || !scene.value) return
+  if (reduced || event.pointerType === 'touch' || !scene.value) return
   const bounds = scene.value.getBoundingClientRect()
+  if (!bounds.width || !bounds.height) return
   const x = (event.clientX - bounds.left) / bounds.width - 0.5
   const y = (event.clientY - bounds.top) / bounds.height - 0.5
-  scene.value.style.setProperty('--fox-yaw', `${x * 12}deg`)
-  scene.value.style.setProperty('--fox-pitch', `${-y * 9}deg`)
+  scene.value.style.setProperty('--fox-yaw', `${(x * 14).toFixed(2)}deg`)
+  scene.value.style.setProperty('--fox-pitch', `${(-y * 10).toFixed(2)}deg`)
 }
 
 onMounted(() => {
   reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-  reduceMotion.addEventListener('change', resetPerspective)
+  syncReduced()
+  reduceMotion.addEventListener('change', syncReduced)
   if ('IntersectionObserver' in window && scene.value) {
     observer = new IntersectionObserver(([entry]) => {
       isVisible.value = entry?.isIntersecting ?? true
@@ -32,7 +40,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  reduceMotion?.removeEventListener('change', resetPerspective)
+  reduceMotion?.removeEventListener('change', syncReduced)
   observer?.disconnect()
 })
 </script>
@@ -202,7 +210,7 @@ onBeforeUnmount(() => {
 .fox-perspective {
   transform-origin: 302px 290px;
   transform: perspective(900px) rotateX(var(--fox-pitch)) rotateY(var(--fox-yaw));
-  transition: transform .7s cubic-bezier(.2, .7, .2, 1);
+  transition: transform var(--dur-slow) var(--ease-out);
 }
 
 .fox-sculpture {

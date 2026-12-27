@@ -61,10 +61,11 @@
   --font: 'Inter', 'Inter Fallback', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', 'Cascadia Code', Consolas, 'Courier New', monospace;
 
-  /* 动效令牌：微交互 150–180ms，进场 280ms，统一 Ease Out */
+  /* 动效令牌：微交互 150–180ms，指针跟随 240ms，进场 280ms，统一 Ease Out */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 150ms;
   --dur-base: 180ms;
+  --dur-slow: 240ms;
   --dur-enter: 280ms;
 }
 
@@ -187,7 +188,7 @@ img, svg {
 .nav-desktop a {
   font-size: 14.5px;
   color: var(--gray);
-  transition: color .2s ease;
+  transition: color var(--dur-base) var(--ease-out);
 }
 
 .nav-desktop a:hover {
@@ -662,7 +663,7 @@ img, svg {
   color: var(--gray);
   font-size: 14px;
   font-weight: 500;
-  transition: background .2s ease, color .2s ease;
+  transition: background var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
 }
 
 .demo-tabs button:hover {
@@ -963,7 +964,7 @@ img, svg {
   background: transparent;
   color: var(--gray);
   font-size: 12.5px;
-  transition: color .2s ease, border-color .2s ease;
+  transition: color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
 }
 
 .copy-btn:hover {
@@ -1021,7 +1022,7 @@ img, svg {
 .faq-item summary svg {
   flex-shrink: 0;
   color: var(--gray);
-  transition: transform .25s ease;
+  transition: transform var(--dur-base) var(--ease-out);
 }
 
 .faq-item[open] summary svg {

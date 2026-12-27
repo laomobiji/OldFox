@@ -29,6 +29,8 @@ let rafId = 0
 let lastTime = 0
 let running = false
 let reduceMotion = false
+let inView = true
+let motionQuery: MediaQueryList | null = null
 let observer: IntersectionObserver | undefined
 let resizeObserver: ResizeObserver | undefined
 let pointer = { x: -9999, y: -9999, active: false }
@@ -211,12 +213,24 @@ function handlePointerLeave() {
 
 function handleVisibility() {
   if (document.hidden) stop()
-  else start()
+  else if (inView) start()
+}
+
+function handleMotionChange() {
+  reduceMotion = motionQuery?.matches ?? false
+  handlePointerLeave()
+  if (reduceMotion) {
+    stop()
+    draw(0)
+  } else if (inView && !document.hidden) {
+    start()
+  }
 }
 
 onMounted(() => {
-  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+  motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
   reduceMotion = motionQuery.matches
+  motionQuery.addEventListener('change', handleMotionChange)
 
   resize()
 
@@ -235,7 +249,8 @@ onMounted(() => {
 
   if (typeof IntersectionObserver !== 'undefined' && canvas.value) {
     observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) start()
+      inView = entry?.isIntersecting ?? true
+      if (inView) start()
       else stop()
     })
     observer.observe(canvas.value)
@@ -249,6 +264,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stop()
+  motionQuery?.removeEventListener('change', handleMotionChange)
   observer?.disconnect()
   resizeObserver?.disconnect()
   window.removeEventListener('resize', resize)
