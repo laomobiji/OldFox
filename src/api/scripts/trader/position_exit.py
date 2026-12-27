@@ -38,6 +38,37 @@ try:                                    # 与 scale_out.py 同源；独立运行
 except Exception:                       # pragma: no cover
     SCALE_OUT_RATIO = 0.50
 
+#: 信号引擎 `evaluate_asset_signal` 产出的六个真实 setup 标签（`signals.py`）。
+#: 只有落在这张表里的 `strategy_tag` 才算"有 setup 归属"。
+SETUP_TAGS = (
+    "🌊 顺势回踩", "⚡ 阻力抛压", "🚀 动量突破",
+    "🌪️ 破位追空", "💎 极值回归", "🛡️ 冲高反转",
+)
+
+#: AI 自主决策（非六 setup 触发）的归属标签。
+#: 存在的意义：`strategy_tag` 在观望时会被兜底成"顺势回踩/阻力抛压"（见下文建档分支），
+#: 若直接写进 `entry_setup_type`，AI 主观单会被统计成 setup 战绩，分层归因当场失效。
+AI_DISCRETIONARY_SETUP = "ai_discretionary"
+
+
+def entry_setup_label(tracker: Dict[str, Any]) -> str:
+    """推导持仓的 setup 归属：`dual_engine_setup` → 命题卡 `setup_type` → 六标签 → AI 自主。
+
+    纯函数；任何取值都返回非空字符串，宁可标 `ai_discretionary` 也不留 `None`
+    —— `entry_setup_type` 恒为 `None` 曾导致 `tools_trace` 的 `by_setup` 全塌进 `legacy`。
+    """
+    data = tracker if isinstance(tracker, dict) else {}
+    dual = str(data.get("dual_engine_setup") or "").strip()
+    if dual:
+        return dual
+    card = data.get("thesis_card")
+    if isinstance(card, dict):
+        card_setup = str(card.get("setup_type") or "").strip()
+        if card_setup:
+            return card_setup
+    tag = str(data.get("strategy_tag") or "").strip()
+    return tag if tag in SETUP_TAGS else AI_DISCRETIONARY_SETUP
+
 
 def _freeze_tp1_from_entry(
     entry_px: float, atr: float, is_long: bool, prec: int,
@@ -314,10 +345,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
                 strategy_version_id=t.get("strategy_version"),
                 strategy_mode=t.get("strategy_mode"),
                 exit_policy=t.get("strategy_exit_policy"),
-                entry_setup_type=t.get("dual_engine_setup") or (
-                    (t.get("thesis_card") or {}).get("setup_type")
-                    if isinstance(t.get("thesis_card"), dict) else None
-                ),
+                entry_setup_type=entry_setup_label(t),
                 entry_regime=t.get("market_regime"),
                 strategy_tag=t.get("strategy_tag"),
                 strategy_tag_source=t.get("strategy_tag_source"),

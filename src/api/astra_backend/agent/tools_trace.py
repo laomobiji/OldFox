@@ -10,6 +10,41 @@ from astra_backend.strategy_replay_jobs import get_replay_job, list_replay_jobs
 from astra_backend.strategy_workbench import account_key, diff_versions, get_version
 from astra_backend.trace_store import get_trace_store
 
+#: 单 setup 分层结论的最低平仓样本量。
+#: 全样本口径（`exit_quality.MIN_SAMPLE=8`）在分层后过于宽松：一个 tag 8 笔的胜率
+#: 置信区间几乎覆盖全区间，据此开关 `strat_enabled` 等于用噪声改实盘参数。
+SETUP_MIN_SAMPLE = 20
+
+
+def _setup_stats(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """把 `by_setup` 的累加器折成可读指标，并标注样本是否够格下结论。
+
+    胜率/盈亏因子的分母只算**真有 `net_pnl`** 的行（`pnl_n`）：`position_lifecycle`
+    的 `net_pnl` 实测大面积为空，若把空值按 0 计入分母，会把"没记录"算成"亏了"，
+    胜率被系统性压低（实测 25 笔顺势回踩只报出 8% 胜率，而同批 PF 却是 6.22）。
+    """
+    count = int(raw.get("count") or 0)
+    pnl_n = int(raw.get("pnl_n") or 0)
+    gp = float(raw.get("gross_profit") or 0.0)
+    gl = float(raw.get("gross_loss") or 0.0)
+    mfe_n = int(raw.get("mfe_r_n") or 0)
+    mae_n = int(raw.get("mae_r_n") or 0)
+    return {
+        "count": count,
+        "pnl_sample": pnl_n,
+        "wins": int(raw.get("wins") or 0),
+        "win_rate_pct": round(raw["wins"] / pnl_n * 100.0, 1) if pnl_n else None,
+        "net_pnl": round(float(raw.get("net_pnl") or 0.0), 4),
+        "gross_profit": round(gp, 4),
+        "gross_loss": round(gl, 4),
+        "profit_factor": round(gp / gl, 2) if (gl > 0 and pnl_n) else None,
+        "avg_mfe_r": round(raw["mfe_r_sum"] / mfe_n, 3) if mfe_n else None,
+        "avg_mae_r": round(raw["mae_r_sum"] / mae_n, 3) if mae_n else None,
+        "r_sample": mfe_n,
+        # 样本不足只说明"不可据以断言"，不隐藏该行数据本身
+        "conclusive": pnl_n >= SETUP_MIN_SAMPLE,
+    }
+
 
 def list_recent_trace_cycles(
     *,
@@ -181,11 +216,18 @@ def _tool_trace_trade_attribution(args: Dict[str, Any]) -> Dict[str, Any]:
 
     by_symbol: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"count": 0, "wins": 0, "net_pnl": 0.0, "fees": 0.0})
     by_version: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"count": 0, "wins": 0, "net_pnl": 0.0, "fees": 0.0})
-    by_setup: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"count": 0, "wins": 0, "net_pnl": 0.0})
+    by_setup: Dict[str, Dict[str, Any]] = defaultdict(
+        lambda: {"count": 0, "pnl_n": 0, "wins": 0, "net_pnl": 0.0,
+                 "gross_profit": 0.0, "gross_loss": 0.0,
+                 "mfe_r_sum": 0.0, "mfe_r_n": 0, "mae_r_sum": 0.0, "mae_r_n": 0}
+    )
     total_pnl = 0.0
     wins = 0
     for row in rows:
         pnl = float(row.get("net_pnl") or 0.0)
+        # `net_pnl` 为空 ≠ 打平：空值不得进胜率分母（见 `_setup_stats` 文档）
+        raw_pnl = row.get("net_pnl")
+        has_pnl = isinstance(raw_pnl, (int, float)) and not isinstance(raw_pnl, bool)
         fee = float(row.get("open_fee") or 0.0) + float(row.get("close_fee") or 0.0)
         total_pnl += pnl
         is_win = pnl > 0
@@ -206,8 +248,22 @@ def _tool_trace_trade_attribution(args: Dict[str, Any]) -> Dict[str, Any]:
         by_version[ver]["fees"] += fee
 
         by_setup[setup]["count"] += 1
-        by_setup[setup]["wins"] += 1 if is_win else 0
-        by_setup[setup]["net_pnl"] += pnl
+        if has_pnl:
+            by_setup[setup]["pnl_n"] += 1
+            by_setup[setup]["wins"] += 1 if pnl > 0 else 0
+            by_setup[setup]["net_pnl"] += pnl
+            if pnl > 0:
+                by_setup[setup]["gross_profit"] += pnl
+            else:
+                by_setup[setup]["gross_loss"] += abs(pnl)
+        mfe_r = row.get("mfe_r")
+        if isinstance(mfe_r, (int, float)) and not isinstance(mfe_r, bool):
+            by_setup[setup]["mfe_r_sum"] += float(mfe_r)
+            by_setup[setup]["mfe_r_n"] += 1
+        mae_r = row.get("mae_r")
+        if isinstance(mae_r, (int, float)) and not isinstance(mae_r, bool):
+            by_setup[setup]["mae_r_sum"] += float(mae_r)
+            by_setup[setup]["mae_r_n"] += 1
 
     compact_rows = [
         {
@@ -242,7 +298,11 @@ def _tool_trace_trade_attribution(args: Dict[str, Any]) -> Dict[str, Any]:
         "total_net_pnl_usdt": round(total_pnl, 4),
         "by_symbol": {k: {**v, "net_pnl": round(v["net_pnl"], 4), "fees": round(v["fees"], 4)} for k, v in by_symbol.items()},
         "by_strategy_version": {k: {**v, "net_pnl": round(v["net_pnl"], 4), "fees": round(v["fees"], 4)} for k, v in by_version.items()},
-        "by_setup_type": {k: {**v, "net_pnl": round(v["net_pnl"], 4)} for k, v in by_setup.items()},
+        "by_setup_type": {k: _setup_stats(v) for k, v in by_setup.items()},
+        "setup_min_sample": SETUP_MIN_SAMPLE,
+        "setup_thin": sorted(
+            k for k, v in by_setup.items() if int(v.get("count") or 0) < SETUP_MIN_SAMPLE
+        ),
         "recent_positions": compact_rows,
     }
 
