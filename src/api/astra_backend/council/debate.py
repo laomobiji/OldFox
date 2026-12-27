@@ -753,26 +753,17 @@ def execute_council_debate(load_config: Callable[[], Dict[str, Any]], resolve_se
         f'   - decisions 必须是标的字典（如 "{_cio_btc_sym}"），且必须完整覆盖标的池全部标的，每个标的必须包含 "adopted_role" 字段：\n'
         "     * 采纳某位交易员方案时填写其 role_id（例如 \"trader_trend\"、\"trader_momentum\"、\"trader_quant\"）；\n"
         "     * 全员驳回或无人被采纳时填写 \"REJECT_ALL\" 或 null；\n"
-        "   - 在 reasoning 中明确写出你的仲裁依据（如「【CIO批复】采纳交易员 A 对 BTC 稳健回踩买多方案，驳回交易员 B 的追多」或「【CIO批复】驳回全员方案，市场震荡全员空仓 WAIT」）；\n"
-        "   - 若批准对某标的开仓（BUY_LONG 或 SELL_SHORT），必须输出完整的四维点位、playbook 与采纳归属：\n"
-        "     {\n"
-        '       "action": "BUY_LONG" 或 "SELL_SHORT",\n'
-        '       "playbook": "trend_continuation",  // 开仓必填！必须从 trend_continuation / squeeze_breakout / shock_continuation / shock_reclaim_reversal / wide_range_repricing 中选一个，漏填或留空会导致整轮委员会裁决校验失败\n'
-        '       "adopted_role": "trader_trend",  // 明确采纳的交易员 ID（如 trader_trend / trader_momentum / trader_quant），若无则填写 null\n'
-        '       "confidence": 82,  // 最终核定置信度整数 0~100\n'
-        '       "entry_price": 78250.0,  // 入场参考价（数字）；近盘/高置信机会可贴盘取值，回踩单挂结构位\n'
-        '       "limit_price": 78250.0,  // 入场限价同义兼容\n'
-        f'       "stop_loss": 76500.0,  // 基于 {_ASTRA_SL_ATR:g}x 1H ATR 设置的结构失效防插针止损价（数字）\n'
-        '       "stop_loss_price": 76500.0,  // 止损价同义兼容\n'
-        f'       "take_profit": 81750.0,  // 满足 {_ASTRA_MIN_RR:g}~{_ASTRA_MAX_RR:g}R（且不超过 {_ASTRA_MAX_TP_ATR:g}x ATR 上限）的可达结构止盈价（数字）\n'
-        '       "take_profit_price": 81750.0,  // 止盈价同义兼容\n'
-        f'       "leverage": {int(max(_ASTRA_MIN_LEVERAGE, min(_ASTRA_MAX_LEVERAGE, (_ASTRA_MIN_LEVERAGE + _ASTRA_MAX_LEVERAGE) / 2)))},  // 杠杆整数：必须落在 [{_ASTRA_MIN_LEVERAGE:g}~{_ASTRA_MAX_LEVERAGE:g}] 区间按信心自主裁决，严禁照抄模板占位值\n'
-        '       "margin_usdt": 150.0,  // 拟投入保证金（须在可用余额安全范围内）\n'
-        '       "reasoning": "【CIO批复】采纳/驳回了哪位交易员的提案，资金与风控考量"\n'
-        "     }\n"
-        '   - 若判定为 WAIT 观望，输出: {"action": "WAIT", "adopted_role": "REJECT_ALL", "confidence": 50, "reasoning": "【CIO批复】驳回理由与资金保全考量"}\n\n'
-        "3. 最终必须且只能输出严格符合交易契约的 JSON 格式，绝不包含任何 markdown 代码块外部的多余文本！\n"
-        "顶层字段和发单字段遵循系统提示词中指定的交易契约。"
+        "   - 字段口径以 PortfolioPlanV2 契约（实盘即 response_format 的 portfolio_plan_v2 工具 schema）为唯一权威：adopted_role 与 reasoning 已列入其 decisions.properties；"
+        "summary_reason 写一句话摘要、reasoning 写「【CIO批复】采纳/驳回依据与资金风控考量」，二者并存，不必二选一；\n"
+        "   - 若批准对某标的开仓（BUY_LONG 或 SELL_SHORT），按该契约输出 playbook、portfolio_rank、risk_weight_r、execution_style、confidence、"
+        "entry_price、stop_loss_price、take_profit_price、thesis_card、evidence_refs、summary_reason、reasoning 与 adopted_role；\n"
+        f'     其中 stop_loss_price 基于 {_ASTRA_SL_ATR:g}x 1H ATR 设置结构失效防插针止损，take_profit_price 满足 {_ASTRA_MIN_RR:g}~{_ASTRA_MAX_RR:g}R'
+        f'（且不超过 {_ASTRA_MAX_TP_ATR:g}x ATR 上限），杠杆须落在 [{_ASTRA_MIN_LEVERAGE:g}~{_ASTRA_MAX_LEVERAGE:g}] 区间，'
+        'playbook 必须从 trend_continuation / squeeze_breakout / shock_continuation / '
+        "shock_reclaim_reversal / wide_range_repricing 中选一个（漏填或留空会导致整轮委员会裁决校验失败）；\n"
+        '   - 若判定为 WAIT 观望，输出: {"action": "WAIT", "adopted_role": "REJECT_ALL", "confidence": 50, "summary_reason": "观望摘要", "reasoning": "【CIO批复】驳回理由与资金保全考量"}\n\n'
+        "3. 最终必须且只能输出严格符合 PortfolioPlanV2 契约的单一 JSON 对象，绝不包含任何 markdown 代码块或多余文本！\n"
+        "本段与【PortfolioPlanV2 多体制与风险预算契约】均为该契约的业务补充；字段差异一律以工具 schema 为准，不得自行增删字段或另起骨架。"
     )
 
     response_format: Dict[str, Any] = {"type": "json_object"}

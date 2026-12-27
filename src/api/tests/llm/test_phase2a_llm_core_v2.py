@@ -274,6 +274,12 @@ class PortfolioPlanV2ContractTests(unittest.TestCase):
         self.assertIn("PortfolioPlanV2", build_v2_system_addendum())
         self.assertIn("bad-snippet", build_validation_repair_prompt(["err1"], "bad-snippet"))
 
+    def test_decisions_schema_exposes_cio_adoption_fields(self):
+        """CIO 契约统一：adopted_role/reasoning 与 summary_reason 同列，消除 schema 与文本冲突。"""
+        props = PORTFOLIO_PLAN_V2_JSON_SCHEMA["properties"]["decisions"]["additionalProperties"]["properties"]
+        for key in ("adopted_role", "reasoning", "summary_reason"):
+            self.assertEqual(props[key]["type"], "string")
+
 
 class TransportReviewHealthHardeningTests(unittest.TestCase):
     def test_claude_and_responses_json_schema_and_truncation_markers(self):

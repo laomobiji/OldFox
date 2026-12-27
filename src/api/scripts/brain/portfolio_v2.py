@@ -119,6 +119,8 @@ PORTFOLIO_PLAN_V2_JSON_SCHEMA: Dict[str, Any] = {
                     "thesis_card": {"type": "object"},
                     "evidence_refs": {"type": "array", "items": {"type": "string"}},
                     "summary_reason": {"type": "string"},
+                    "adopted_role": {"type": "string"},
+                    "reasoning": {"type": "string"},
                     "market_structure": {"type": "string"},
                     "factor_evidence": {"type": "string"},
                     "volume_and_oi": {"type": "string"},

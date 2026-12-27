@@ -53,8 +53,10 @@ def resolve_adopted_role(dec: Dict[str, Any], roles: Dict[str, Any],
     if ar is None or str(ar).strip() == "" or str(ar).strip().lower() == "none":
         if act == "WAIT":
             return "REJECT_ALL"
-        # Attempt to resolve from reasoning text (strip explicit rejection clauses first)
-        reasoning_text = _NEGATION_RE.sub(" ", str(dec.get("reasoning", "")))
+        # Attempt to resolve from reasoning / summary_reason text (strip explicit rejection clauses first)
+        # PortfolioPlanV2 的 CIO 输出用 summary_reason 写仲裁依据，旧骨架用 reasoning
+        combined_text = f"{dec.get('reasoning') or ''} {dec.get('summary_reason') or ''}"
+        reasoning_text = _NEGATION_RE.sub(" ", combined_text)
         for r_k in trader_keys:
             r_name = roles.get(r_k, {}).get("name", "")
             for alias in build_alias_candidates(r_k, r_name):

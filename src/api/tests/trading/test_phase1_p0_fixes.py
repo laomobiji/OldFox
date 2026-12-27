@@ -319,6 +319,19 @@ class Phase1P0FixesTests(unittest.TestCase):
             "trader_trend",
         )
 
+    def test_p0_2b_adopted_role_infers_from_summary_reason(self):
+        """PortfolioPlanV2 用 summary_reason 写仲裁依据，采纳归属须可反查。"""
+        roles = {"trader_trend": {"name": "稳健"}, "trader_momentum": {"name": "动能"}}
+        keys = ["trader_trend", "trader_momentum"]
+        self.assertEqual(
+            resolve_adopted_role({"action": "BUY_LONG", "summary_reason": "采纳交易员 A 回踩，驳回交易员 B"}, roles, keys),
+            "trader_trend",
+        )
+        self.assertEqual(
+            resolve_adopted_role({"action": "WAIT", "summary_reason": "【CIO批复】驳回全员方案，空仓 WAIT"}, roles, keys),
+            "REJECT_ALL",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
