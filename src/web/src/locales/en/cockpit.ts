@@ -89,6 +89,10 @@ export const enCockpit = {
     title: 'Tail Logs',
     empty: 'No logs',
   },
+  cols: {
+    account: 'Account metrics',
+    market: 'Signals, positions and logs',
+  },
   accounts: {
     label: 'Accounts',
     main: 'Main',

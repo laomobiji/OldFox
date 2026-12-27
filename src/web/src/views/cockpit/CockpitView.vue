@@ -110,8 +110,10 @@ function fmtSigned(v: number | null, digits = 2): string {
   return v > 0 ? `+${s}` : s
 }
 
-function fmtPct(v: number | null, digits = 2): string {
-  return v === null ? '--' : `${v.toFixed(digits)}%`
+function fmtPct(v: number | null, digits = 2, signed = false): string {
+  if (v === null) return '--'
+  const s = v.toFixed(digits)
+  return `${signed && v > 0 ? '+' : ''}${s}%`
 }
 
 function fmtAge(sec: number | null): string {
@@ -296,6 +298,18 @@ function posSideClass(side: 'long' | 'short'): string {
 function shortInst(instId: string): string {
   return instId.replace(/_USDT$/i, '')
 }
+
+// ---------- Spotlight：面板高光跟随指针（仅悬停设备，触屏跳过） ----------
+function onPanelGlow(event: PointerEvent) {
+  if (event.pointerType === 'touch') return
+  const target = event.target as HTMLElement | null
+  const panel = target?.closest<HTMLElement>('.ck-panel')
+  if (!panel) return
+  const rect = panel.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+  panel.style.setProperty('--ck-mx', `${(event.clientX - rect.left).toFixed(0)}px`)
+  panel.style.setProperty('--ck-my', `${(event.clientY - rect.top).toFixed(0)}px`)
+}
 </script>
 
 <template>
@@ -360,9 +374,14 @@ function shortInst(instId: string): string {
       </div>
     </section>
 
-    <main id="main-content" class="ck-main" tabindex="-1">
+    <main id="main-content" class="ck-main" tabindex="-1" @pointermove="onPanelGlow">
       <!-- 左栏：账户 / KPI -->
-      <aside class="ck-col">
+      <aside
+        class="ck-col"
+        tabindex="0"
+        role="region"
+        :aria-label="t('cockpit.cols.account')"
+      >
         <section class="ck-panel ck-panel-hero">
           <div class="ck-panel-label">{{ t('cockpit.kpi.equity') }}</div>
           <div class="ck-hero-num">{{ fmtNum(ck.equity.value) }}</div>
@@ -406,7 +425,7 @@ function shortInst(instId: string): string {
             class="ck-meter"
             role="progressbar"
             :aria-label="t('cockpit.kpi.margin')"
-            :aria-valuenow="ck.marginPct.value ?? 0"
+            :aria-valuenow="ck.marginPct.value ?? undefined"
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-valuetext="ck.marginPct.value === null ? '--' : `${ck.marginPct.value.toFixed(1)}%`"
@@ -537,7 +556,12 @@ function shortInst(instId: string): string {
       </section>
 
       <!-- 右栏：信号 / 持仓 / 日志 -->
-      <aside class="ck-col">
+      <aside
+        class="ck-col"
+        tabindex="0"
+        role="region"
+        :aria-label="t('cockpit.cols.market')"
+      >
         <section class="ck-panel">
           <div class="ck-panel-head">
             <span class="ck-panel-label">{{ t('cockpit.signals.title') }}</span>
@@ -547,12 +571,12 @@ function shortInst(instId: string): string {
           <ul v-else class="ck-signals">
             <li v-for="s in ck.signals.value" :key="s.instId" class="ck-signal">
               <span class="ck-kind" :class="kindClass(s.kind)" :title="s.action">{{ kindLabel(s.kind) }}</span>
-              <span class="ck-signal-id">{{ shortInst(s.instId) }}</span>
+              <span class="ck-signal-id" :title="s.instId">{{ shortInst(s.instId) }}</span>
               <span class="ck-signal-bar" aria-hidden="true">
                 <i :class="kindClass(s.kind)" :style="{ width: barWidth(s.confidence) }" />
               </span>
               <span class="ck-signal-conf">{{ s.confidence === null ? '--' : s.confidence.toFixed(0) }}</span>
-              <span class="ck-signal-chg" :class="toneClass(s.chg24h)">{{ fmtSigned(s.chg24h, 2) }}%</span>
+              <span class="ck-signal-chg" :class="toneClass(s.chg24h)">{{ fmtPct(s.chg24h, 2, true) }}</span>
               <span v-if="s.gateBlocked" class="ck-gate" :title="t('cockpit.signals.gateBlocked')" :aria-label="t('cockpit.signals.gateBlocked')" role="img">⊘</span>
             </li>
           </ul>
@@ -608,6 +632,13 @@ function shortInst(instId: string): string {
 </template>
 
 <style scoped>
+/* Border Beam 的角度变量（宣传页同款边缘流光，需 @property 才能对角度做补间） */
+@property --ck-beam {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
 .ck-root {
   --ck-bg: #050608;
   --ck-panel: rgba(12, 14, 19, 0.72);
@@ -655,12 +686,36 @@ function shortInst(instId: string): string {
   position: absolute;
   inset: 0;
   z-index: -1;
+  overflow: hidden;
   pointer-events: none;
   background-image:
     radial-gradient(60% 55% at 50% 46%, rgba(255, 59, 79, 0.08), transparent 70%),
     linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
   background-size: 100% 100%, 52px 52px, 52px 52px;
+  box-shadow: inset 0 0 180px 30px rgba(0, 0, 0, 0.55);
+}
+
+/* 缓慢漂移的环境光：只动 transform/opacity，不触发重排 */
+.ck-bg::after {
+  content: '';
+  position: absolute;
+  inset: -20%;
+  background:
+    radial-gradient(38% 32% at 22% 30%, rgba(255, 59, 79, 0.1), transparent 68%),
+    radial-gradient(34% 30% at 78% 68%, rgba(255, 106, 61, 0.08), transparent 70%);
+  animation: ck-aurora 26s var(--ease-out) infinite alternate;
+  will-change: transform;
+}
+
+@keyframes ck-aurora {
+  from {
+    transform: translate3d(-2%, -1%, 0) scale(1);
+  }
+
+  to {
+    transform: translate3d(2%, 2%, 0) scale(1.06);
+  }
 }
 
 /* ---------- 顶部状态条 ---------- */
@@ -831,12 +886,21 @@ function shortInst(instId: string): string {
   letter-spacing: 0.04em;
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
+  transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 
-.ck-account:hover {
-  border-color: var(--ck-accent);
-  color: var(--ck-ink);
+/* Hover Lift：悬停上浮 1px + 轻微投影，只在悬停设备生效 */
+@media (hover: hover) {
+  .ck-account:hover {
+    border-color: var(--ck-accent);
+    color: var(--ck-ink);
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  }
+
+  .ck-account.is-active:hover {
+    transform: none;
+  }
 }
 
 .ck-account:focus-visible {
@@ -934,7 +998,8 @@ function shortInst(instId: string): string {
   padding: var(--sp-6) var(--sp-7) var(--sp-5);
 }
 
-.ck-main:focus-visible {
+.ck-main:focus-visible,
+.ck-col:focus-visible {
   outline: 2px solid var(--ck-accent);
   outline-offset: -2px;
 }
@@ -949,8 +1014,51 @@ function shortInst(instId: string): string {
   scrollbar-color: var(--ck-line-strong) transparent;
 }
 
+/* ---------- 入场：面板错峰淡入（Stagger，总链 ≤ 400ms） ---------- */
+.ck-top,
+.ck-accounts,
+.ck-panel,
+.ck-stage,
+.ck-foot {
+  animation: ck-rise var(--dur-slow) var(--ease-out) both;
+}
+
+.ck-col > .ck-panel:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.ck-col > .ck-panel:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.ck-col > .ck-panel:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+.ck-stage {
+  animation-delay: 60ms;
+}
+
+@keyframes ck-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .ck-panel {
-  background: var(--ck-panel);
+  --ck-mx: -999px;
+  --ck-my: -999px;
+  background-color: var(--ck-panel);
+  background-image:
+    radial-gradient(120px circle at var(--ck-mx) var(--ck-my), var(--ck-accent-soft), transparent 72%),
+    radial-gradient(280px circle at var(--ck-mx) var(--ck-my), rgba(255, 59, 79, 0.09), transparent 70%);
+  background-repeat: no-repeat;
   border: 1px solid var(--ck-line);
   border-radius: var(--r-card);
   padding: var(--sp-5) var(--sp-6);
@@ -960,11 +1068,19 @@ function shortInst(instId: string): string {
   flex-shrink: 0;
 }
 
+/* 悬停时描边提亮，给没有指针事件的设备也留一处可见反馈 */
+@media (hover: hover) {
+  .ck-panel:hover {
+    border-color: var(--ck-line-strong);
+  }
+}
+
 .ck-panel-hero {
   border-color: var(--ck-line-strong);
-  background:
-    linear-gradient(180deg, var(--ck-accent-soft), transparent 72%),
-    var(--ck-panel);
+  background-image:
+    radial-gradient(120px circle at var(--ck-mx) var(--ck-my), var(--ck-accent-soft), transparent 72%),
+    radial-gradient(280px circle at var(--ck-mx) var(--ck-my), rgba(255, 59, 79, 0.09), transparent 70%),
+    linear-gradient(180deg, var(--ck-accent-soft), transparent 72%);
 }
 
 .ck-panel-head {
@@ -1205,6 +1321,35 @@ b.ck-flat,
   overflow: hidden;
 }
 
+/* Border Beam：一道光沿舞台边框循环，营造「系统在跑」的存在感 */
+.ck-core-box::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: var(--sp-hair);
+  border-radius: var(--r-card);
+  background: conic-gradient(
+    from var(--ck-beam),
+    transparent 0 72%,
+    var(--ck-accent) 86%,
+    var(--ck-accent-soft) 92%,
+    transparent 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: ck-beam 9s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes ck-beam {
+  to {
+    --ck-beam: 360deg;
+  }
+}
+
 .ck-core {
   position: absolute;
   inset: 0;
@@ -1441,7 +1586,7 @@ b.ck-flat,
 
 .ck-signal {
   display: grid;
-  grid-template-columns: 36px 46px minmax(0, 1fr) 24px 52px 12px;
+  grid-template-columns: 36px minmax(0, 64px) minmax(0, 1fr) 24px 52px 12px;
   align-items: center;
   gap: var(--sp-3);
   font-family: var(--font-mono);
@@ -1463,16 +1608,17 @@ b.ck-flat,
   color: var(--ck-ink-2);
 }
 
+/* 多空方向与涨跌色一致：多=涨绿、空=跌红，不再随链路状态变色 */
 .ck-kind.is-long {
-  border-color: var(--ck-accent);
-  color: var(--ck-accent);
-  background: var(--ck-accent-soft);
+  border-color: rgba(95, 224, 165, 0.4);
+  color: var(--ck-up);
+  background: rgba(95, 224, 165, 0.12);
 }
 
 .ck-kind.is-short {
-  border-color: var(--ck-up);
-  color: var(--ck-up);
-  background: rgba(95, 224, 165, 0.12);
+  border-color: rgba(255, 114, 120, 0.4);
+  color: var(--ck-down);
+  background: rgba(255, 114, 120, 0.12);
 }
 
 .ck-kind.is-wait {
@@ -1503,11 +1649,11 @@ b.ck-flat,
 }
 
 .ck-signal-bar i.is-long {
-  background: var(--ck-accent);
+  background: var(--ck-up);
 }
 
 .ck-signal-bar i.is-short {
-  background: var(--ck-up);
+  background: var(--ck-down);
 }
 
 .ck-signal-bar i.is-wait {
@@ -1623,13 +1769,17 @@ b.ck-flat,
   letter-spacing: 0.08em;
   text-decoration: none;
   cursor: pointer;
-  transition: border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out);
+  transition: border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 
-.ck-pill:hover:not(:disabled) {
-  border-color: var(--ck-accent);
-  color: var(--ck-accent);
-  background: var(--ck-accent-soft);
+@media (hover: hover) {
+  .ck-pill:hover:not(:disabled) {
+    border-color: var(--ck-accent);
+    color: var(--ck-accent);
+    background: var(--ck-accent-soft);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  }
 }
 
 .ck-pill:disabled {
@@ -1737,7 +1887,14 @@ b.ck-flat,
 
 @media (prefers-reduced-motion: reduce) {
   .ck-dot,
-  .ck-accounts-sync {
+  .ck-accounts-sync,
+  .ck-bg::after,
+  .ck-core-box::before,
+  .ck-top,
+  .ck-accounts,
+  .ck-panel,
+  .ck-stage,
+  .ck-foot {
     animation: none;
   }
 
@@ -1747,6 +1904,11 @@ b.ck-flat,
   .ck-meter-fill,
   .ck-signal-bar i {
     transition: none;
+  }
+
+  .ck-account:hover,
+  .ck-pill:hover:not(:disabled) {
+    transform: none;
   }
 }
 </style>

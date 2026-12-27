@@ -89,6 +89,10 @@ export const zhCockpit = {
     title: '末端日志',
     empty: '暂无日志',
   },
+  cols: {
+    account: '账户与指标',
+    market: '信号、持仓与日志',
+  },
   accounts: {
     label: '账户',
     main: '主账户',
