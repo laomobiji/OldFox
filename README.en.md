@@ -4,7 +4,7 @@
 
 **Self-Hosted 24/7 Gate.io V4 USDT-M Perpetual AI Quant Workstation**
 
-**v1.0.2** · [简体中文](README.md) · **English** · [Gate 20% Fee Rebate](https://www.gatesee.com/share/LAOMOBIJ)
+**v1.0.3** · [简体中文](README.md) · **English** · [Gate 20% Fee Rebate](https://www.gatesee.com/share/LAOMOBIJ)
 
 </div>
 

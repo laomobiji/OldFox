@@ -480,3 +480,185 @@ class SubmittedBracketTest(unittest.TestCase):
             body = src.split('"""', 2)[-1]      # 跳过模块 docstring（其中会提到该字段）
             self.assertNotIn("venue_exec_sz", body,
                              f"{rel} 又读了原生张数 ⇒ 展示口径回退")
+
+
+class CounterTrendHardGateTest(unittest.TestCase):
+    """逆 1H 趋势硬闸：开仓方向与 1H 趋势相反时执行层无条件拒绝（v2 同样生效）。"""
+
+    def _xrp_bear_factor(self):
+        return {
+            "instId": "XRP-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 0.01, "atr_1h": 0.01,
+            "trend_1h_bearish": True, "trend_1h_bullish": False,
+            "trend_4h_bearish": True, "trend_4h_bullish": False,
+            "market_regime": "BEAR_TREND", "structure_1h": "LH_LL",
+        }
+
+    def test_counter_1h_long_is_blocked_even_at_high_confidence_and_v2(self):
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = self._xrp_bear_factor()
+        with patch.object(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 75.0):
+            ok, sz, margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f=f, ai_conf=95.0, limit_px=0.7777, sl_px=0.767,
+                actual_sz=100.0, ai_margin=200.0, ai_lever=7.0, ct_val=1.0,
+                step_sz=1.0, min_sz=1.0, usdt_available=900.0, asset_margin_cap=600.0,
+                all_factors=[f], trackers={},
+                ai_decision={"schema_version": "llm_portfolio_v2",
+                             "counter_4h_policy": "llm_decides", "risk_weight_r": 0.5},
+            )
+        self.assertFalse(ok)
+        self.assertEqual((sz, margin), (0.0, 0.0))
+        self.assertIn("逆1H趋势硬闸", reason)
+
+    def test_counter_1h_short_is_blocked_symmetrically(self):
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "XRP-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 0.01, "atr_1h": 0.01,
+            "trend_1h_bullish": True, "trend_1h_bearish": False,
+            "trend_4h_bullish": True, "trend_4h_bearish": False,
+            "market_regime": "BULL_TREND", "structure_1h": "HH_HL",
+        }
+        ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+            is_long=False, f=f, ai_conf=95.0, limit_px=0.78, sl_px=0.80,
+            actual_sz=100.0, ai_margin=200.0, ai_lever=7.0, ct_val=1.0,
+            step_sz=1.0, min_sz=1.0, usdt_available=900.0, asset_margin_cap=600.0,
+            all_factors=[f], trackers={},
+        )
+        self.assertFalse(ok)
+        self.assertIn("逆1H趋势硬闸", reason)
+
+    def test_text_trend_fields_also_trigger_hard_gate(self):
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "BTC-USDT-SWAP", "tier": "tier_1_bluechip",
+            "atr": 500.0, "atr_1h": 500.0, "trend_1h": "空头", "trend_4h": "BEAR_TREND",
+        }
+        ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+            is_long=True, f=f, ai_conf=95.0, limit_px=100000.0, sl_px=95000.0,
+            actual_sz=3.0, ai_margin=100.0, ai_lever=5.0, ct_val=0.01,
+            step_sz=0.01, min_sz=0.01, usdt_available=5000.0, asset_margin_cap=500.0,
+            all_factors=[f], trackers={},
+        )
+        self.assertFalse(ok)
+        self.assertIn("逆1H趋势硬闸", reason)
+
+    def test_aligned_1h_long_still_passes(self):
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 1.0, "atr_1h": 1.0,
+            "trend_1h_bullish": True, "trend_1h_bearish": False,
+            "trend_4h_bullish": True, "trend_4h_bearish": False,
+            "market_regime": "BULL_TREND", "structure_1h": "HH_HL",
+        }
+        with (
+            patch.object(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 75.0),
+            patch.object(entry_execution, "RISK_PER_TRADE_EQUITY_RATIO", 0.02),
+            patch.object(entry_execution, "MAX_RISK_PER_TRADE_USDT", 0.0),
+            patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}),
+        ):
+            ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f=f, ai_conf=82.0, limit_px=100.0, sl_px=98.0,
+                actual_sz=50.0, ai_margin=600.0, ai_lever=5.0, ct_val=1.0,
+                step_sz=0.1, min_sz=0.1, usdt_available=5000.0, asset_margin_cap=1000.0,
+                all_factors=[f], trackers={},
+            )
+        self.assertTrue(ok, reason)
+
+    def test_v2_no_longer_bypasses_counter_4h_confidence_gate(self):
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 1.0, "atr_1h": 1.0,
+            "trend_1h_bullish": True, "trend_1h_bearish": False,
+            "trend_4h_bearish": True, "trend_4h_bullish": False,
+            "market_regime": "BULL_TREND", "structure_1h": "HH_HL",
+        }
+        with (
+            patch.object(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 75.0),
+            patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}),
+        ):
+            ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f=f, ai_conf=64.0, limit_px=100.0, sl_px=98.0,
+                actual_sz=50.0, ai_margin=600.0, ai_lever=5.0, ct_val=1.0,
+                step_sz=0.1, min_sz=0.1, usdt_available=5000.0, asset_margin_cap=1000.0,
+                all_factors=[f], trackers={},
+                ai_decision={"schema_version": "llm_portfolio_v2",
+                             "counter_4h_policy": "llm_decides", "risk_weight_r": 0.5},
+            )
+        self.assertFalse(ok)
+        self.assertIn("逆4H", reason)
+
+    def test_counter_1h_but_4h_aligned_pullback_still_passes(self):
+        """4H 多头下的 1H 回踩做多仍属顺势回踩，不被双逆硬闸误杀。"""
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "ZEC-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 10.0, "atr_1h": 10.0,
+            "trend_1h_bearish": True, "trend_1h_bullish": False,
+            "trend_4h_bullish": True, "trend_4h_bearish": False,
+            "market_regime": "BEAR_TREND", "structure_1h": "LH_LL",
+        }
+        with (
+            patch.object(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 75.0),
+            patch.object(entry_execution, "RISK_PER_TRADE_EQUITY_RATIO", 0.02),
+            patch.object(entry_execution, "MAX_RISK_PER_TRADE_USDT", 0.0),
+            patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}),
+        ):
+            ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f=f, ai_conf=72.0, limit_px=800.0, sl_px=780.0,
+                actual_sz=10.0, ai_margin=200.0, ai_lever=5.0, ct_val=1.0,
+                step_sz=0.1, min_sz=0.1, usdt_available=5000.0, asset_margin_cap=1000.0,
+                all_factors=[f], trackers={},
+            )
+        self.assertTrue(ok, reason)
+
+    def test_counter_1h_plus_macro_counter_is_blocked_even_if_4h_neutral(self):
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "XRP-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 0.01, "atr_1h": 0.01,
+            "trend_1h_bearish": True, "trend_1h_bullish": False,
+            "trend_4h_bullish": True, "trend_4h_bearish": False,
+            "market_regime": "BEAR_TREND", "structure_1h": "LH_LL",
+        }
+        btc = {"instId": "BTC-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False}
+        eth = {"instId": "ETH-USDT-SWAP"}
+        with patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "1"}):
+            ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f=f, ai_conf=95.0, limit_px=0.7777, sl_px=0.767,
+                actual_sz=100.0, ai_margin=200.0, ai_lever=7.0, ct_val=1.0,
+                step_sz=1.0, min_sz=1.0, usdt_available=900.0, asset_margin_cap=600.0,
+                all_factors=[f, btc, eth], trackers={},
+                ai_decision={"schema_version": "llm_portfolio_v2",
+                             "counter_4h_policy": "llm_decides", "risk_weight_r": 0.5},
+            )
+        self.assertFalse(ok)
+        self.assertIn("逆1H趋势硬闸", reason)
+        self.assertIn("逆大盘4H", reason)
+
+    def test_execute_entry_scan_blocks_counter_1h_long(self):
+        h = Harness()
+        h.brain = {INST: {"decision": {"action": "BUY_LONG", "confidence": 95,
+                                       "leverage": 3, "margin_usdt": 100.0}}}
+        h.factor.update(trend_1h_bearish=True, trend_1h_bullish=False,
+                        trend_4h_bearish=True, trend_4h_bullish=False,
+                        market_regime="BEAR_TREND", structure_1h="LH_LL")
+        h.run()
+        self.assertEqual(h.submitted, [], "逆 1H 且逆 4H 的多单必须在执行层被硬闸拦截")
+        self.assertIn("逆1H趋势硬闸", h.printed.getvalue())

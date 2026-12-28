@@ -163,9 +163,9 @@ def _is_counter_4h(is_long: bool, f: Dict[str, Any]) -> bool:
         if f.get("trend_4h_bullish") is True and not f.get("trend_4h_bearish"):
             return True
     macro = str(f.get("trend_4h") or f.get("macro_4h") or "").upper()
-    if is_long and "BEAR" in macro:
+    if is_long and ("BEAR" in macro or "空头" in macro):
         return True
-    if not is_long and "BULL" in macro:
+    if not is_long and ("BULL" in macro or "多头" in macro):
         return True
     return False
 
@@ -179,11 +179,37 @@ def _factor_4h_bias(item: Dict[str, Any]) -> str:
     if item.get("trend_4h_bullish") is True and not item.get("trend_4h_bearish"):
         return "bull"
     macro = str(item.get("trend_4h") or item.get("macro_4h") or "").upper()
-    if "BEAR" in macro:
+    if "BEAR" in macro or "空头" in macro:
         return "bear"
-    if "BULL" in macro:
+    if "BULL" in macro or "多头" in macro:
         return "bull"
     return "neutral"
+
+
+def _is_counter_1h_trend(is_long: bool, f: Dict[str, Any]) -> Tuple[bool, str]:
+    """判定开仓方向是否逆 1H 趋势（与逆 4H/大盘共同组成执行层双逆硬闸）。"""
+    if not isinstance(f, dict):
+        return False, ""
+    regime = str(f.get("market_regime") or "").strip().upper()
+    structure = str(f.get("structure_1h") or "").strip().upper()
+    trend_text = " ".join(
+        str(f.get(key) or "") for key in ("trend_1h", "macro_1h", "structure_1h")
+    ).upper()
+    if is_long:
+        if f.get("trend_1h_bearish") is True:
+            return True, "1H趋势为空头"
+        if regime == "BEAR_TREND":
+            return True, "1H体制=BEAR_TREND"
+        if structure == "LH_LL" or "BEAR" in trend_text or "空头" in trend_text or "DOWNTREND" in trend_text:
+            return True, "1H结构/趋势偏空"
+    else:
+        if f.get("trend_1h_bullish") is True:
+            return True, "1H趋势为多头"
+        if regime == "BULL_TREND":
+            return True, "1H体制=BULL_TREND"
+        if structure == "HH_HL" or "BULL" in trend_text or "多头" in trend_text or "UPTREND" in trend_text:
+            return True, "1H结构/趋势偏多"
+    return False, ""
 
 
 def _is_macro_leader_counter_trend(
@@ -337,19 +363,33 @@ def _apply_phase2b_entry_risk_controls(
     is_scale_in: bool = False,
     ai_decision: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, float, float, str]:
-    """Phase 2B 入场风控前置：自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 相关性R + 1R仓位。"""
+    """Phase 2B 入场风控前置：逆1H且逆4H/大盘硬闸 + 自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 相关性R + 1R仓位。"""
     is_dual_engine = bool((f or {}).get("_dual_engine_setup"))
     is_v2_llm = isinstance(ai_decision, dict) and (
         ai_decision.get("schema_version") == "llm_portfolio_v2"
         or ai_decision.get("strategy_mode") == "llm_portfolio_v2"
         or ai_decision.get("counter_4h_policy") == "llm_decides"
     )
-    if is_dual_engine or is_v2_llm:
+    raw_counter_4h = _is_counter_4h(is_long, f)
+    raw_macro_counter, raw_macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
+    # 双逆硬闸：1H 趋势与开仓方向相反，且 4H 或大盘 4H 也反向时无条件拒绝
+    # （允许 4H 顺大势下的 1H 回踩/反抽，但禁止扫单收回等双逆反转试探）。
+    counter_1h, counter_1h_reason = _is_counter_1h_trend(is_long, f)
+    if counter_1h and (raw_counter_4h or raw_macro_counter):
+        side_label = "做多" if is_long else "做空"
+        counter_4h_desc = "逆4H趋势" if raw_counter_4h else f"逆大盘4H({raw_macro_reason})"
+        return (
+            False,
+            0.0,
+            0.0,
+            f"逆1H趋势硬闸：{counter_1h_reason} 且 {counter_4h_desc}，禁止{side_label}",
+        )
+    if is_dual_engine:
         counter_4h = False
         macro_counter, macro_reason = False, ""
     else:
-        counter_4h = _is_counter_4h(is_long, f)
-        macro_counter, macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
+        counter_4h = raw_counter_4h
+        macro_counter, macro_reason = raw_macro_counter, raw_macro_reason
     if counter_4h and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
         return (
             False,

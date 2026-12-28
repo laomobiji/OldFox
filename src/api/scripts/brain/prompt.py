@@ -123,7 +123,8 @@ def construct_full_market_prompt(packages: List[Dict[str, Any]], pos_summary: st
     if packages and (_btc_state != "--" or _eth_state != "--" or _above_vwap or _below_vwap):
         market_lines.append(
             f"【全市场大盘广度哨兵】BTC={_btc_state} | ETH={_eth_state} | VWAP位置分布: 上方 {_above_vwap} 币 / 下方 {_below_vwap} 币 "
-            f"(⚠️ 当BTC/ETH处于4H空头且多数币位于VWAP下方时，严禁低置信度逆势接飞刀重仓做多)"
+            f"(⚠️ 当BTC/ETH处于4H空头且多数币位于VWAP下方时，严禁低置信度逆势接飞刀重仓做多；"
+            f"执行层已启用双逆硬闸：开仓方向同时逆1H与4H/大盘将被直接拒绝)"
         )
     for p in packages:
         quality = p.get("data_quality", "invalid")
