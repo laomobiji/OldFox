@@ -374,8 +374,8 @@ class InjectionSurfaceTests(_PromptSandbox, unittest.TestCase):
         self.assertEqual(out["risk_budget"], "BUDGET(500.0)")
 
 
-class MarketMatrixCompressionTests(_PromptSandbox, unittest.TestCase):
-    """焦点标的展开全量 7 梯队因子，其余仅一行摘要，控制每轮 prompt 体积。"""
+class MarketMatrixExpansionTests(_PromptSandbox, unittest.TestCase):
+    """全量行情矩阵：所有标的都展开 7 梯队因子，不再有简报模式或默认 WAIT 提示。"""
 
     @staticmethod
     def _pkg(name, inst_id, **over):
@@ -390,7 +390,7 @@ class MarketMatrixCompressionTests(_PromptSandbox, unittest.TestCase):
         pkg.update(over)
         return pkg
 
-    def test_focus_symbols_expanded_others_summarized(self):
+    def test_all_symbols_expanded_without_brief_mode(self):
         pkgs = [self._pkg(n, f"{n}_USDT") for n in
                 ["BTC", "ETH", "DOGE", "SOL", "XRP", "LTC", "NEAR", "WLD",
                  "ETC", "HYPE", "PEPE", "SPCX", "ZEC", "XAU", "SOXL", "EWY"]]
@@ -398,14 +398,13 @@ class MarketMatrixCompressionTests(_PromptSandbox, unittest.TestCase):
         self._call(packages=pkgs, active_positions_detail=[{"instId": "DOGE_USDT"}],
                    runtime_context_out=out)
         matrix = out["market_matrix"]
-        self.assertIn("【行情矩阵精简说明】", matrix)
+        self.assertNotIn("【行情矩阵精简说明】", matrix)
+        self.assertNotIn("（简报模式：7梯队因子未展开，默认 WAIT）", matrix)
         self.assertIn("- ⚡ T0 衍生品博弈:", matrix)
         self.assertIn("- 📊 T3 筹码中枢与分布:", matrix)
-        self.assertEqual(matrix.count("- ⚡ T0 衍生品博弈:"), 12)
+        self.assertEqual(matrix.count("- ⚡ T0 衍生品博弈:"), 16)
+        self.assertEqual(matrix.count("- 📊 T3 筹码中枢与分布:"), 16)
         self.assertIn("【DOGE (DOGE_USDT)】| 数据质量: valid | 现价: 100.0 | 24H涨跌: 1.5% | 盘口买/卖:", matrix)
-        self.assertIn("（简报模式：7梯队因子未展开，默认 WAIT）", matrix)
-        self.assertEqual(matrix.count("（简报模式：7梯队因子未展开，默认 WAIT）"), 4)
-        self.assertLess(len(matrix), 12000)
 
     def test_many_active_positions_are_all_expanded(self):
         pkgs = [self._pkg(n, f"{n}_USDT") for n in
