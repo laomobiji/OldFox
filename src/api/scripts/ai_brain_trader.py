@@ -319,24 +319,59 @@ def _sl_atr_mult_for(package: Dict[str, Any]) -> float:
     return float(_SL_ATR_BY_ASSET_CLASS.get(str((package or {}).get("type") or "crypto"), 1.4))
 
 
+def _is_english_profile(prof: Dict[str, Any] | None) -> bool:
+    if not isinstance(prof, dict):
+        return False
+    pid = str(prof.get("id") or "").strip().lower()
+    if pid.endswith("_en"):
+        return True
+    if str(prof.get("locale") or "").strip().lower().startswith("en"):
+        return True
+    ts_mods = ((prof.get("pipelines") or {}).get("trading_system") or [])
+    if isinstance(ts_mods, list):
+        for mod in ts_mods:
+            if isinstance(mod, dict) and str(mod.get("title") or "") == READONLY_OUTPUT_SCHEMA_EN_TITLE:
+                return True
+    return False
+
+
 def get_effective_system_prompt(profile: Dict[str, Any] = None, context: Dict[str, Any] = None,
                                 *, override_text: str | None = None) -> str:
     """模型真正收到的 System Prompt = 模块布局(SYSTEM_PROMPT) → **之后**再追加管理员覆盖层。"""
     prof = profile if isinstance(profile, dict) and profile else active_profile()
+    is_en = _is_english_profile(prof)
+    base_schema = READONLY_OUTPUT_SCHEMA_EN if is_en else SYSTEM_PROMPT
+    label = f"{prof.get('name', 'Swing')} Trading System Prompt" if is_en else f"{prof.get('name', '稳健')}交易系统提示词模板"
     effective = apply_module_layout(
-        SYSTEM_PROMPT, prof, "trading_system", f"{prof.get('name', '稳健')}交易系统提示词模板", context=context
+        base_schema, prof, "trading_system", label, context=context
     )
-    effective += (
-        "\n\n【组合入场评估】\n"
-        "先独立评估各候选的标的结构、扣除成本后的可达空间和流动性。"
-        "再结合已有仓位与挂单比较同向敞口。同方向、同一市场驱动的多个标的视为集中暴露。"
-        "预算紧张时优先保留结构更清晰、成本更低、敞口重叠更少的候选。"
-        "持仓数量是上限。可以同时提交多个各自达标的候选，首仓由执行层按止损距离与剩余预算定仓。"
-        "手数不足时跳过该标的并说明原因，禁止压窄止损、提高杠杆或放宽入场标准来凑仓。"
-    )
+    if is_en:
+        effective += (
+            "\n\n[Portfolio Entry Evaluation]\n"
+            "Evaluate each candidate independently on structure, net room-to-target after fees, and liquidity. "
+            "Then compare same-direction exposure against active positions and pending orders; correlated assets driven "
+            "by the same macro leg count as concentrated exposure. When budget is tight, keep setups with cleaner "
+            "structure, lower cost, and minimal exposure overlap. Position count is a hard cap; multiple qualifying "
+            "candidates may be submitted, with initial leg sizing computed by the executor from stop distance and remaining "
+            "budget. If min lot size fails, skip and output WAIT — never tighten stops arbitrarily, boost leverage, or relax entry gates."
+        )
+    else:
+        effective += (
+            "\n\n【组合入场评估】\n"
+            "先独立评估各候选的标的结构、扣除成本后的可达空间和流动性。"
+            "再结合已有仓位与挂单比较同向敞口。同方向、同一市场驱动的多个标的视为集中暴露。"
+            "预算紧张时优先保留结构更清晰、成本更低、敞口重叠更少的候选。"
+            "持仓数量是上限。可以同时提交多个各自达标的候选，首仓由执行层按止损距离与剩余预算定仓。"
+            "手数不足时跳过该标的并说明原因，禁止压窄止损、提高杠杆或放宽入场标准来凑仓。"
+        )
     override = read_prompt_override() if override_text is None else override_text
     if override:
-        effective = f"{effective}\n\n【管理员提示词覆盖层（同样必须遵守上述风控和 JSON 约束）】\n{override}"
+        header = (
+            "[Admin Prompt Override (must still obey all risk and JSON constraints above)]"
+            if is_en else
+            "【管理员提示词覆盖层（同样必须遵守上述风控和 JSON 约束）】"
+        )
+        effective = f"{effective}\n\n{header}\n{override}"
     try:
         from astra_backend.editions import localize_prompt_example_symbols
         effective = localize_prompt_example_symbols(effective)
@@ -361,88 +396,15 @@ def fetch_single_instrument_package(item: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 # 只读输出 JSON Schema（由代码维护并与 dispatch.py 解析器对齐，提示词工坊只读不可改）
-# READONLY_OUTPUT_SCHEMA_TITLE 与 data/prompt_library.json 的 source="base" 模块按标题对齐。
-READONLY_OUTPUT_SCHEMA_TITLE = "严格 JSON 规范契约与完整输出骨架 (JSON Schema)"
-READONLY_OUTPUT_SCHEMA = """==== 【严格 JSON 规范契约与完整输出骨架 (JSON Schema)】 ====
-你必须直接输出一个严格合法的 JSON 对象，禁止输出任何 Markdown 代码围栏、前缀或额外文字。结构必须严格完全符合以下 JSON Schema 骨架：
-
-{
-  "macro_assessment": "30字内全市场宏观流动性与大盘走势总结",
-  "position_management": [
-    {
-      "instId": "BTC_USDT",
-      "action": "HOLD",
-      "suggested_sl_price": 0.0,
-      "suggested_tp1_price": 0.0,
-      "suggested_tp2_price": 0.0,
-      "confidence": 0.0,
-      "reason": "30字内持仓调整原因与动能简述"
-    }
-  ],
-  "pending_orders_management": [
-    {
-      "ordId": "在途挂单ID",
-      "instId": "BTC_USDT",
-      "action": "KEEP",
-      "reason": "30字内维持或撤单原因"
-    }
-  ],
-  "decisions": {
-    "BTC_USDT": {
-      "action": "BUY_LONG",
-      "confidence": 73.5,
-      "leverage": 3,
-      "margin_usdt": 100.0,
-      "entry_price": 79500.0,
-      "take_profit_price": 83000.0,
-      "stop_loss_price": 77800.0,
-      "summary_reason": "顺势回踩支撑企稳限价做多",
-      "market_structure": "4H大势多头，1H均线回踩企稳",
-      "factor_evidence": "1H MACD柱=45.2加速度+12.8，RSI=61.5，CVD=+680万U，OBI=+28.5%，VWAP上方0.44%，费率0.0036%，R:R=2.5",
-      "volume_and_oi": "量能缩量企稳，主力净流入",
-      "thesis_card": {
-        "setup_type": "PULLBACK_CONTINUATION",
-        "thesis": "4H多头延续下1H回踩VWAP价值区企稳吸筹",
-        "invalidation_condition": "1H收盘跌破EMA55且CVD持续净流出或4H转BEAR",
-        "expected_horizon_hours": 12
-      }
-    },
-    "ETH_USDT": {
-      "action": "SELL_SHORT",
-      "confidence": 76.0,
-      "leverage": 3,
-      "margin_usdt": 100.0,
-      "entry_price": 2720.0,
-      "take_profit_price": 2600.0,
-      "stop_loss_price": 2780.0,
-      "summary_reason": "顶背离遇阻承压放量做空",
-      "market_structure": "4H震荡偏弱，1H反弹遇阻承压",
-      "factor_evidence": "1H MACD柱=-8.5加速度-1.2，RSI=68.2，CVD=-420万U，OBI=-35.0%，VWAP下方0.52%，费率0.0082%，R:R=2.0",
-      "volume_and_oi": "反弹缩量受阻，主力净流出",
-      "thesis_card": {
-        "setup_type": "MEAN_REVERSION_SHORT",
-        "thesis": "顶背离叠加主动卖盘流出触发阻力区做空",
-        "invalidation_condition": "放量突破前高VAH且4H转BULL",
-        "expected_horizon_hours": 8
-      }
-    }
-  }
-}
-
-▍字段审计说明：
-- confidence 请按独立胜率概率诚实打分（50~95），严禁套用固定示例数字；
-- thesis_card 为可选结构化建仓卡片，用于后续持仓监控识别入场核心假设与失效触发条件；
-- position_management.action 只允许: "HOLD" | "CLOSE_MARKET" | "UPDATE_SL" | "UPDATE_TP" | "UPDATE_SL_TP"；严禁微利或持仓未成熟时频繁 CLOSE_MARKET，仅在盈利超过 +0.65R 后出现显著峰值回撤且 1H 动能反转失效、或持仓成熟且 1H 结构有效破位时输出 CLOSE_MARKET（confidence ≥ 85.0）；action 为 UPDATE_SL 或 UPDATE_SL_TP 时 suggested_sl_price 填目标价格、否则必须填 0.0；action 为 UPDATE_TP 或 UPDATE_SL_TP 时 suggested_tp1_price/suggested_tp2_price 填目标止盈价（分批已发生时只填 tp2）、否则两者必须填 0.0；
-- pending_orders_management.action 只允许: "KEEP" | "CANCEL"；挂单已大幅偏离盘口或入场逻辑失效时必须 CANCEL；
-- decisions[标的].action 只允许: "BUY_LONG" | "SELL_SHORT" | "WAIT"；action 为 WAIT 时 entry_price/take_profit_price/stop_loss_price 填 0.0；
-- decisions **必须覆盖标的池全部标的**；无结论也要显式输出 WAIT 并写明缺什么
-  （漏答会被宿主按 fail-closed 兜底为 WAIT，并在看板上标为「未作答」，会污染你的复盘归因）；
-- 每个决策的 factor_evidence 必须明确引用具体因子数值（MACD 柱/加速度、RSI、CVD、Taker 买卖比、OBI、VWAP/POC、资金费率与 ΔOI），严禁只写空泛定性词句！"""
-
-# 兼容别名（既有引用/测试面按旧名解析；内容与上面**同一份**，不是第二份副本）。
-_SYSTEM_JSON_CONTRACT = READONLY_OUTPUT_SCHEMA
-# 代码基座 = 只此一段。其余正文全部来自 JSON（见 _BASE_TEMPLATE_SOURCES）。
-SYSTEM_PROMPT = READONLY_OUTPUT_SCHEMA
+# 与上游 v1.7.1 对齐：Schema 文本迁移至 scripts/brain/output_schema.py，中英文双份。
+from scripts.brain.output_schema import (
+    READONLY_OUTPUT_SCHEMA_TITLE,
+    READONLY_OUTPUT_SCHEMA,
+    _SYSTEM_JSON_CONTRACT,
+    SYSTEM_PROMPT,
+    READONLY_OUTPUT_SCHEMA_EN_TITLE,
+    READONLY_OUTPUT_SCHEMA_EN,
+)
 
 
 def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, Any] | None = None) -> str:

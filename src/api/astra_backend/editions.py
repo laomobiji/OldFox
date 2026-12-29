@@ -173,6 +173,25 @@ def active_repo_url(values: Mapping[str, str] | None = None) -> str:
     return cleaned or edition.default_repo_url
 
 
+def active_community_hub_url(values: Mapping[str, str] | None = None) -> str:
+    """Return the optional Strategy Hub URL; empty by default for standalone editions."""
+    override = (
+        values.get("ASTRA_COMMUNITY_HUB_URL")
+        if values is not None
+        else os.getenv("ASTRA_COMMUNITY_HUB_URL")
+    )
+    return str(override or "").strip().rstrip("/")
+
+
+def active_community_forum_url(values: Mapping[str, str] | None = None) -> str:
+    override = (
+        values.get("ASTRA_COMMUNITY_FORUM_URL")
+        if values is not None
+        else os.getenv("ASTRA_COMMUNITY_FORUM_URL")
+    )
+    return str(override or "").strip().rstrip("/")
+
+
 def strict_promo_mode(values: Mapping[str, str] | None = None) -> bool:
     raw = (values.get("ASTRA_STRICT_PROMO_MODE") if values is not None else os.getenv("ASTRA_STRICT_PROMO_MODE"))
     return str(raw or "0").strip().lower() in ("1", "true", "yes", "on")
@@ -245,6 +264,8 @@ def edition_public_payload(values: Mapping[str, str] | None = None) -> dict[str,
         "env_modes": list(edition.env_modes),
         "site_url": active_site_url(values),
         "repo_url": active_repo_url(values),
+        "community_url": "" if strict else active_community_hub_url(values),
+        "forum_url": "" if strict else active_community_forum_url(values),
         "strict_promo_mode": strict,
         "sibling_editions": sibling_editions_payload(values),
     }

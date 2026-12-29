@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { RefreshCw } from 'lucide-vue-next';
+import { Compass, RefreshCw, Upload } from 'lucide-vue-next';
 import BaseTabs from '../../components/base/BaseTabs.vue';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 import BaseSwitch from '../../components/base/BaseSwitch.vue';
@@ -9,6 +9,7 @@ import PageHeader from '../../components/admin/PageHeader.vue';
 import { useApi } from '../../composables/useApi';
 import { useI18n } from '../../composables/useI18n';
 import { useToast } from '../../composables/useToast';
+import { editionState } from '../../config/edition';
 import { useAuthStore } from '../../stores/auth';
 import StrategyRiskTab from './strategy/StrategyRiskTab.vue';
 import StrategyCouncilTab from './strategy/StrategyCouncilTab.vue';
@@ -17,9 +18,15 @@ import StrategyEvolutionTab from './strategy/StrategyEvolutionTab.vue';
 import StrategyScheduleTab from './strategy/StrategyScheduleTab.vue';
 import StrategyWorkbenchTab from './strategy/StrategyWorkbenchTab.vue';
 import { buildAskAgentVersionQuery } from './strategy/workbenchLogic';
+import { extractSafeImportUrl } from './strategy/strategyHubLogic';
 
-type StrategyTab = 'workbench' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
-const VALID_TABS: StrategyTab[] = ['workbench', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
+const StrategyFactorsTab = defineAsyncComponent(() => import('./strategy/StrategyFactorsTab.vue'));
+const StrategyPlazaTab = defineAsyncComponent(() => import('./strategy/StrategyPlazaTab.vue'));
+const StrategyPackageImportModal = defineAsyncComponent(() => import('./strategy/StrategyPackageImportModal.vue'));
+const StrategyHubCatalogDrawer = defineAsyncComponent(() => import('./strategy/StrategyHubCatalogDrawer.vue'));
+
+type StrategyTab = 'workbench' | 'factors' | 'plaza' | 'risk' | 'council' | 'prompt' | 'evolution' | 'schedule';
+const VALID_TABS: StrategyTab[] = ['workbench', 'factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule'];
 
 const route = useRoute();
 const router = useRouter();
@@ -32,6 +39,18 @@ const activeTab = ref<StrategyTab>('workbench');
 const state = ref<Record<string, any> | null>(null);
 const loading = ref(true);
 const togglingPause = ref(false);
+const importModalOpen = ref(false);
+const importModalMounted = ref(false);
+const importInitialUrl = ref('');
+const importInitialJson = ref('');
+const catalogDrawerOpen = ref(false);
+const catalogDrawerMounted = ref(false);
+const hubRefreshTick = ref(0);
+watch(importModalOpen, (open) => { if (open) importModalMounted.value = true; });
+watch(catalogDrawerOpen, (open) => { if (open) catalogDrawerMounted.value = true; });
+const communityHubHref = computed(() =>
+  editionState.strict_promo_mode ? '' : String(editionState.community_url || '').trim(),
+);
 const swState = computed<Record<string, any>>(() => state.value?.strategy_workbench || {});
 const swActiveStrategy = computed<Record<string, any> | null>(() => swState.value?.active_strategy || null);
 const swOverridesCount = computed(() => Object.keys(swState.value?.account_risk_overrides || {}).length);
@@ -46,6 +65,8 @@ const askActiveAgentTo = computed(() => {
 
 const tabItems = computed<{ key: StrategyTab; label: string }[]>(() => [
   { key: 'workbench', label: t('admin.strategy.workbenchTitle') },
+  { key: 'factors', label: t('admin.strategy.tabFactors') },
+  { key: 'plaza', label: t('admin.strategy.tabPlaza') },
   { key: 'risk', label: t('admin.strategy.tabRisk') },
   { key: 'council', label: t('admin.strategy.tabCouncil') },
   { key: 'prompt', label: t('admin.strategy.tabPrompt') },
@@ -107,6 +128,41 @@ async function toggleGlobalPause(paused: boolean) {
   }
 }
 
+function openImportWithUrl(url: string) {
+  importInitialJson.value = '';
+  importInitialUrl.value = url;
+  importModalOpen.value = true;
+}
+
+function openImportWithJson(jsonText: string) {
+  importInitialUrl.value = '';
+  importInitialJson.value = jsonText;
+  importModalOpen.value = true;
+}
+
+watch(
+  () => route.query.import_url,
+  (raw) => {
+    if (editionState.strict_promo_mode) return;
+    const safeUrl = extractSafeImportUrl(raw);
+    if (!safeUrl) return;
+    openImportWithUrl(safeUrl);
+    const nextQuery = { ...route.query };
+    delete nextQuery.import_url;
+    void router.replace({ path: route.path, query: nextQuery });
+  },
+  { immediate: true },
+);
+
+async function onPackageImported(result: { kind: string; imported_id: string }) {
+  if (result.kind === 'factor' || result.kind === 'factor_set') activeTab.value = 'factors';
+  else if (result.kind === 'strategy') activeTab.value = 'workbench';
+  importInitialUrl.value = '';
+  importInitialJson.value = '';
+  hubRefreshTick.value += 1;
+  await loadState();
+}
+
 onMounted(loadState);
 </script>
 
@@ -127,6 +183,23 @@ onMounted(loadState);
               @update:modelValue="(allow: boolean) => toggleGlobalPause(!allow)"
             />
           </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            @click="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true"
+          >
+            <Upload :size="14" aria-hidden="true" />
+            <span>{{ t('admin.strategy.hubImportBtn') }}</span>
+          </button>
+          <button
+            v-if="communityHubHref"
+            type="button"
+            class="btn btn-ghost btn-sm"
+            @click="catalogDrawerOpen = true"
+          >
+            <Compass :size="14" aria-hidden="true" />
+            <span>{{ t('admin.strategy.hubCatalogBtn') }}</span>
+          </button>
           <button type="button" class="btn btn-ghost btn-sm" @click="loadState">
             <RefreshCw :size="14" :class="{ 'animate-spin shrink-0': loading }" />
             <span>{{ t('admin.strategy.refreshBtn') }}</span>
@@ -208,6 +281,32 @@ onMounted(loadState);
       <StrategyWorkbenchTab v-if="activeTab === 'workbench'" :isSuperadmin="auth.isSuperadmin" @changed="loadState" />
     </div>
     <div
+      id="st-panel-factors"
+      role="tabpanel"
+      aria-labelledby="st-tab-factors"
+      tabindex="0"
+      v-show="activeTab === 'factors'"
+    >
+      <StrategyFactorsTab v-if="activeTab === 'factors'" :key="hubRefreshTick" :isSuperadmin="auth.isSuperadmin" />
+    </div>
+    <div
+      id="st-panel-plaza"
+      role="tabpanel"
+      aria-labelledby="st-tab-plaza"
+      tabindex="0"
+      v-show="activeTab === 'plaza'"
+    >
+      <StrategyPlazaTab
+        v-if="activeTab === 'plaza'"
+        :key="hubRefreshTick"
+        :state="state"
+        :isSuperadmin="auth.isSuperadmin"
+        @open-import-url="openImportWithUrl"
+        @open-import-json="openImportWithJson"
+        @open-import-modal="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true"
+      />
+    </div>
+    <div
       id="st-panel-risk"
       role="tabpanel"
       aria-labelledby="st-tab-risk"
@@ -252,6 +351,24 @@ onMounted(loadState);
     >
       <StrategyScheduleTab :state="state" :isSuperadmin="auth.isSuperadmin" @refresh="loadState" />
     </div>
+
+    <StrategyPackageImportModal
+      v-if="importModalMounted"
+      :open="importModalOpen"
+      :isSuperadmin="auth.isSuperadmin"
+      :initialUrl="importInitialUrl"
+      :initialJson="importInitialJson"
+      @close="importModalOpen = false; importInitialJson = ''"
+      @imported="onPackageImported"
+    />
+
+    <StrategyHubCatalogDrawer
+      v-if="catalogDrawerMounted"
+      :open="catalogDrawerOpen"
+      :isSuperadmin="auth.isSuperadmin"
+      @close="catalogDrawerOpen = false"
+      @select-url="openImportWithUrl"
+    />
   </div>
 </template>
 

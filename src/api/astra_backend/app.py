@@ -43,6 +43,7 @@ from astra_backend.routers import (
     exchanges_router,
     risk_router,
     strategy_router,
+    strategy_hub_router,
     llm_router,
     gateway_router,
     dashboard_router,
@@ -296,6 +297,7 @@ app.include_router(system_router)
 app.include_router(exchanges_router)
 app.include_router(risk_router)
 app.include_router(strategy_router)
+app.include_router(strategy_hub_router)
 app.include_router(llm_router)
 app.include_router(gateway_router)
 app.include_router(agent_router)

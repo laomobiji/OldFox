@@ -6,6 +6,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def resolve_data_dir(root: Path | str = ROOT) -> Path:
+    """Resolve the runtime data directory, honoring ``ASTRA_DATA_DIR`` when set."""
+    override = (os.environ.get("ASTRA_DATA_DIR") or "").strip()
+    return Path(override) if override else (Path(root) / "data")
+
+
+def is_testing_env() -> bool:
+    """Return True when running under ``ASTRA_TESTING=1``."""
+    return (os.environ.get("ASTRA_TESTING") or "").strip() == "1"
+
+
+def env_bool(key: str, default: bool = False) -> bool:
+    """Read a boolean flag from environment dynamically at call time."""
+    raw = os.environ.get(key)
+    if raw is None or not str(raw).strip():
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
 def load_encrypted_secrets() -> None:
     try:
         from astra_gateway.secrets import inject_into_environment

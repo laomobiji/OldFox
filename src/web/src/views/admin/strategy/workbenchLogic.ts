@@ -21,6 +21,7 @@ export interface StrategyVersion {
   risk_snapshot?: Record<string, number> | null;
   prompt_profile_id?: string | null;
   model_binding?: { model?: string; provider_id?: string; api_format?: string };
+  source_meta?: Record<string, any> | null;
   read_only_benchmark?: boolean;
   created_at?: string;
 }
@@ -240,4 +241,20 @@ export function formatSignedNumber(v: number | null | undefined, digits = 2): st
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--';
   const n = Number(v);
   return `${n > 0 ? '+' : ''}${n.toFixed(digits)}`;
+}
+
+export function packageHistory(versions: StrategyVersion[], packageId?: string) {
+  if (!packageId) return [];
+  return versions.filter(v => v.source_meta?.package_id === packageId);
+}
+
+export function isNewerRelease(candidate: string, installed: string[]) {
+  const stable = /^\d+\.\d+\.\d+$/;
+  if (!installed.length || !stable.test(candidate) || !installed.every(v => stable.test(v))) return false;
+  const parts = candidate.split('.').map(BigInt);
+  return installed.every(version => {
+    const base = version.split('.').map(BigInt);
+    const index = parts.findIndex((value, i) => value !== base[i]);
+    return index >= 0 && parts[index] > base[index];
+  });
 }

@@ -4,7 +4,7 @@
 
 **自托管 7×24 Gate.io V4 USDT 永续合约 AI 量化决策与控制终端**
 
-**v1.0.3** · **简体中文** · [English](README.en.md) · [Gate 官方 20% 返佣通道](https://www.gatesee.com/share/LAOMOBIJ)
+**v1.0.4** · **简体中文** · [English](README.en.md) · [Gate 官方 20% 返佣通道](https://www.gatesee.com/share/LAOMOBIJ)
 
 </div>
 

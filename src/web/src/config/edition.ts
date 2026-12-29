@@ -26,6 +26,8 @@ export interface EditionState {
   env_modes: string[];
   site_url: string;
   repo_url: string;
+  community_url: string;
+  forum_url: string;
   strict_promo_mode: boolean;
   broker_code_configured: boolean;
   sibling_editions: SiblingEditionItem[];
@@ -47,6 +49,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     env_modes: ['demo', 'live'],
     site_url: 'https://okx.astraquant.top',
     repo_url: 'https://github.com/laomobiji/OldFox',
+    community_url: '',
+    forum_url: '',
     strict_promo_mode: false,
     broker_code_configured: true,
     sibling_editions: [],
@@ -65,6 +69,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     env_modes: ['demo', 'live'],
     site_url: 'https://gate.astraquant.top',
     repo_url: 'https://github.com/laomobiji/OldFox',
+    community_url: '',
+    forum_url: '',
     strict_promo_mode: false,
     broker_code_configured: false,
     sibling_editions: [],
@@ -83,6 +89,8 @@ const EDITION_DEFAULTS: Record<EditionVenue, Omit<EditionState, 'loaded'>> = {
     env_modes: ['demo', 'testnet', 'live'],
     site_url: 'https://bn.astraquant.top',
     repo_url: 'https://github.com/laomobiji/OldFox',
+    community_url: '',
+    forum_url: '',
     strict_promo_mode: false,
     broker_code_configured: false,
     sibling_editions: [],
@@ -127,7 +135,15 @@ function applyEditionPayload(payload: Partial<EditionState> | null | undefined) 
   if (Array.isArray(payload.env_modes) && payload.env_modes.length) editionState.env_modes = payload.env_modes.map(String);
   if (typeof payload.site_url === 'string' && payload.site_url) editionState.site_url = payload.site_url;
   if (typeof payload.repo_url === 'string' && payload.repo_url) editionState.repo_url = payload.repo_url;
-  if (typeof payload.strict_promo_mode === 'boolean') editionState.strict_promo_mode = payload.strict_promo_mode;
+  if (typeof payload.community_url === 'string') editionState.community_url = payload.community_url;
+  if (typeof payload.forum_url === 'string') editionState.forum_url = payload.forum_url;
+  if (typeof payload.strict_promo_mode === 'boolean') {
+    editionState.strict_promo_mode = payload.strict_promo_mode;
+    if (payload.strict_promo_mode) {
+      editionState.community_url = '';
+      editionState.forum_url = '';
+    }
+  }
   if (typeof payload.broker_code_configured === 'boolean') editionState.broker_code_configured = payload.broker_code_configured;
   if (Array.isArray(payload.sibling_editions)) {
     editionState.sibling_editions = editionState.strict_promo_mode

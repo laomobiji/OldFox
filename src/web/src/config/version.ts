@@ -4,12 +4,12 @@
  * 以后发版只需在此处修改版本号，全站组件与页面自动全局同步！
  */
 
-export const APP_VERSION_RAW = '1.0.3'
+export const APP_VERSION_RAW = '1.0.4'
 export const APP_VERSION = `v${APP_VERSION_RAW}`
 export const APP_NAME = '老狐狸'
 export const APP_NAME_EN = 'OldFox'
 // —— 官方出处与发版标记：每次发版请同步更新 BRAND_REVISION（发版仪式清单之一）——
-export const BRAND_REVISION = '2026.12.28-v924'
+export const BRAND_REVISION = '2026.12.29-v925'
 export const OFFICIAL_REPO = 'https://github.com/laomobiji/OldFox'
 /** 官网（自有域名，canonical/og:url 同源） */
 export const OFFICIAL_SITE = 'https://gate.astraquant.top'

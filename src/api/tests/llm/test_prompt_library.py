@@ -211,23 +211,31 @@ class PromptLibraryTests(unittest.TestCase):
         self.assertEqual(lib["active_profile_id"], "allpattern_swing")
 
         # 1. 代码预设字典只留出厂方案的身份（正文已不在代码里）
-        self.assertEqual(list(library.PRESETS), ["allpattern_swing", "naked_k"])
+        self.assertEqual(list(library.PRESETS), ["allpattern_swing", "allpattern_swing_en", "naked_k"])
         self.assertNotIn("stable", library.PRESETS, "旧预设必须彻底淘汰，不得留在兜底里")
         self.assertNotIn("wide_oscillation", library.PRESETS, "旧预设必须彻底淘汰")
 
         # 2. 方案有效且通过全套门禁；名称/正文以 JSON 基线为准
         prof = library.get_profile("allpattern_swing")
         self.assertEqual(prof["id"], "allpattern_swing")
-        self.assertEqual(prof["name"], "全形态波段策略（快节奏·高胜率）")
+        self.assertEqual(prof["name"], "全形态波段策略（正期望·高胜率）")
         self.assertTrue(any(str(m.get("content") or "").strip()
                             for m in prof["pipelines"]["trading_system"]),
                         "基线 trading_system 管线为空 —— 又读到了结构-only stub")
         check = library.validate_profile(prof)
         self.assertTrue(check["valid"], f"新样板校验失败: {check['errors']}")
 
-        # 3. all_profiles 返回全部出厂方案（allpattern_swing 在前，裸K交易策略紧随其后）
+        # 2b. 英文档随上游 v1.7.1 合入，同样保留双逆硬闸并通过只读契约校验
+        en_prof = library.get_profile("allpattern_swing_en")
+        self.assertEqual(en_prof["name"], "All-Pattern Swing Strategy (EN)")
+        self.assertTrue(library.validate_profile(en_prof)["valid"],
+                        library.validate_profile(en_prof)["errors"])
+        self.assertIn("Counter-Trend Hard Gate", json.dumps(en_prof, ensure_ascii=False))
+        self.assertIn("双逆硬闸", json.dumps(prof, ensure_ascii=False))
+
+        # 3. all_profiles 返回全部出厂方案（allpattern_swing 在前，其余按基线顺序）
         ids = [p["id"] for p in library.all_profiles()]
-        self.assertEqual(ids, ["allpattern_swing", "naked_k"])
+        self.assertEqual(ids, ["allpattern_swing", "naked_k", "allpattern_swing_en"])
         naked_k = library.get_profile("naked_k")
         self.assertTrue(any(str(m.get("content") or "").strip()
                             for m in naked_k["pipelines"]["trading_system"]),
