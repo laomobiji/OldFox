@@ -83,7 +83,8 @@ class WorkbenchAndDispatchTests(unittest.TestCase):
         with mock.patch("astra_backend.llm_manager.get_active_llm_runtime", return_value=fake_rt):
             frozen = freeze_draft(draft)
         self.assertEqual(frozen["position_handoff"], "adopt_existing")
-        self.assertEqual(frozen["counter_4h_policy"], "llm_decides")
+        # 只允许顺势开仓：V2 新冻结策略默认走严格顺势硬闸
+        self.assertEqual(frozen["counter_4h_policy"], "strict_4h")
         self.assertEqual(frozen["schema_version"], "llm_portfolio_v2")
         self.assertEqual(frozen["wakeup_policy"]["max_per_hour"], 3)
 

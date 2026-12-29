@@ -300,9 +300,12 @@ def _propose_risk_update(args: Dict[str, Any]) -> Dict[str, Any]:
         "ASTRA_MIN_ENTRY_CONFIDENCE", "ASTRA_MACRO_COUNTER_FILTER"} & parsed_updates.keys():
         effective = risk_config.macro_counter_min_confidence(candidate)
         if candidate["ASTRA_MACRO_COUNTER_FILTER"]:
-            warnings.append(f"模拟盘和实盘共用。顺标的逆大盘首开生效门槛为 {effective:g}%。")
+            warnings.append(
+                f"模拟盘和实盘共用。已启用顺势开仓硬闸：逆 4H / 逆大盘 4H 一律拒绝；"
+                f"顺大逆小的逆 1H 门槛为 {effective:g}%。"
+            )
         else:
-            warnings.append("模拟盘和实盘共用。大盘逆势过滤关闭。")
+            warnings.append("模拟盘和实盘共用。大势过滤参数已调整（顺势开仓硬闸仍强制生效）。")
     if high_risk:
         phrase = risk_config.HIGH_RISK_PHRASE
         phrase_reason = "；".join(

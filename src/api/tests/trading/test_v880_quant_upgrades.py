@@ -533,8 +533,9 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
                     continue  # The diversified preset preserves existing portfolio and exit settings.
                 self.assertIn(k, s["values"])
         self.assertIn("组合在途风险预算上限", budget)
+        self.assertIn("顺势开仓硬闸", budget)
         self.assertIn(
-            f"逆标的自身 4H 趋势: 置信度 >= {risk_constants.COUNTER_4H_MIN_CONFIDENCE:g}%",
+            f"逆 1H 的顺大逆小入场: 风险缩放 {risk_constants.COUNTER_4H_RISK_SCALE:g}x",
             budget,
         )
         self.assertIn("限价挂单生命周期", budget)
@@ -623,46 +624,54 @@ class TestPhase2BQuantUpgrades(unittest.TestCase):
         )
         self.assertAlmostEqual(open_r, 1.0, places=3)
 
-        # Counter-4H < min_confidence blocked
-        ok_low, _, _, reason_low = entry_execution._apply_phase2b_entry_risk_controls(
-            is_long=True,
-            f={"instId": "SOL-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
-            ai_conf=76.0,
-            limit_px=100.0,
-            sl_px=98.0,
-            actual_sz=50.0,
-            ai_margin=600.0,
-            ai_lever=5.0,
-            ct_val=1.0,
-            step_sz=0.1,
-            min_sz=0.1,
-            usdt_available=5000.0,
-            asset_margin_cap=1000.0,
-            all_factors=[],
-            trackers={},
-        )
-        self.assertFalse(ok_low)
-        self.assertIn("逆4H", reason_low)
+        # 顺势开仓硬闸：逆 4H 一律拒绝（不设置信度门槛，高置信度同样拒绝）
+        for conf in (76.0, 85.0, 99.0):
+            with self.subTest(conf=conf):
+                ok_low, _, _, reason_low = entry_execution._apply_phase2b_entry_risk_controls(
+                    is_long=True,
+                    f={"instId": "SOL-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
+                    ai_conf=conf,
+                    limit_px=100.0,
+                    sl_px=98.0,
+                    actual_sz=50.0,
+                    ai_margin=600.0,
+                    ai_lever=5.0,
+                    ct_val=1.0,
+                    step_sz=0.1,
+                    min_sz=0.1,
+                    usdt_available=5000.0,
+                    asset_margin_cap=1000.0,
+                    all_factors=[],
+                    trackers={},
+                )
+                self.assertFalse(ok_low)
+                self.assertIn("逆4H", reason_low)
 
-        # Counter-4H >= min_confidence allowed & scaled by COUNTER_4H_RISK_SCALE (0.5x => 25.0)
-        ok_hi, scaled_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
-            is_long=True,
-            f={"instId": "SOL-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
-            ai_conf=85.0,
-            limit_px=100.0,
-            sl_px=98.0,
-            actual_sz=50.0,
-            ai_margin=1000.0,
-            ai_lever=5.0,
-            ct_val=1.0,
-            step_sz=0.1,
-            min_sz=0.1,
-            usdt_available=5000.0,
-            asset_margin_cap=1000.0,
-            all_factors=[],
-            trackers={},
-        )
-        self.assertTrue(ok_hi)
+        # 顺大逆小：4H 多头确认下的 1H 回踩做多放行，并按 COUNTER_4H_RISK_SCALE 缩放（0.5x => 25.0）
+        with (
+            patch.object(entry_execution, "COUNTER_4H_RISK_SCALE", 0.5),
+            patch.object(entry_execution, "RISK_PER_TRADE_EQUITY_RATIO", 0.02),
+            patch.object(entry_execution, "MAX_RISK_PER_TRADE_USDT", 0.0),
+        ):
+            ok_hi, scaled_sz, _, why_hi = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True,
+                f={"instId": "SOL-USDT-SWAP", "trend_4h_bullish": True, "trend_4h_bearish": False,
+                   "trend_1h_bearish": True, "trend_1h_bullish": False},
+                ai_conf=85.0,
+                limit_px=100.0,
+                sl_px=98.0,
+                actual_sz=50.0,
+                ai_margin=1000.0,
+                ai_lever=5.0,
+                ct_val=1.0,
+                step_sz=0.1,
+                min_sz=0.1,
+                usdt_available=5000.0,
+                asset_margin_cap=1000.0,
+                all_factors=[],
+                trackers={},
+            )
+        self.assertTrue(ok_hi, why_hi)
         self.assertAlmostEqual(scaled_sz, 25.0, places=4)
 
         # Portfolio open risk cap >= MAX_PORTFOLIO_OPEN_RISK_R blocks new entry

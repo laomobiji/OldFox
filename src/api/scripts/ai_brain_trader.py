@@ -422,14 +422,11 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
     total_slots, same_side_slots = rc.effective_max_positions(len(TARGET_INSTRUMENTS))
     chandelier_enabled = (strategy["exit_policy"] == "chandelier" if strategy
                           else param("ASTRA_CHANDELIER_4H_EXIT"))
-    macro_gate = "- 大盘逆势过滤已关闭。\n"
-    if rc.macro_counter_filter_enabled():
-        macro_gate = (
-            f"- 逆 BTC/ETH 大盘 4H 的山寨币入场: 置信度 >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}%"
-            f"，风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x。"
-            "顺标的自身 4H 趋势的首次开仓"
-            f"可按 {rc.macro_counter_min_confidence():g}% 门槛评估，仍使用上述风险缩放。\n"
-        )
+    macro_gate = (
+        "- 顺势开仓硬闸（执行层强制）：只允许顺势开仓、顺大逆小——开仓方向逆标的自身 4H 或逆 BTC/ETH 大盘 4H 一律无条件拒绝"
+        "（任何置信度、任何策略均不豁免）。逆 1H 仅当 4H（标的或大盘）明确同向确认时，才可作为顺大逆小的回踩/反抽入场"
+        f"，并按逆势风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x 执行；4H/大盘中性或逆向时的逆 1H 一律拒绝。\n"
+    )
 
     # 风险预算按「实际可用余额」自适应推导：预设绝不写死绝对金额，避免与小资金账户(如 80U)冲突。
     _eq = float(usdt_available)
@@ -514,7 +511,7 @@ def build_risk_budget_text(usdt_available: float = None, *, strategy: Dict[str, 
         )
         + f"- 止损后同标的冷静期: {rc.STOP_COOLDOWN_MINUTES} 分钟 · 反手防洗盘冷静期: {int(param('ASTRA_WHIPSAW_REVERSE_COOLDOWN_MINUTES') or 0)} 分钟\n"
         + f"- 组合在途风险预算上限: Σ open_risk_R <= {rc.MAX_PORTFOLIO_OPEN_RISK_R:g}R (含在途开仓订单，已保本/锁利仓位计 0R)\n"
-        + f"- 逆标的自身 4H 趋势: 置信度 >= {rc.COUNTER_4H_MIN_CONFIDENCE:g}% 且风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x\n"
+        + f"- 逆 1H 的顺大逆小入场: 风险缩放 {rc.COUNTER_4H_RISK_SCALE:g}x（仅在 4H/大盘同向确认时允许）\n"
         + macro_gate
         + f"- AI 主动平仓冷却 {param('ASTRA_AI_CLOSE_MIN_HOLD_MINUTES'):g} 分钟，AI 主动止盈最低浮盈 {param('ASTRA_AI_CLOSE_MIN_PROFIT_R'):g}R，紧急豁免门槛 {param('ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE'):g}%。\n"
         f"- 不利资金费率硬上限: 单期绝对值 > {param('ASTRA_MAX_ADVERSE_FUNDING_PCT'):.3%}/8h 自动拒开逆费率方向新单（含模拟盘畸形费率）。\n"

@@ -244,17 +244,11 @@ class EntryAcceptedTest(unittest.TestCase):
         h.run()
         self.assertEqual(len(h.notified), 1, "明确有成交量时发送开仓通知")
 
-    def test_macro_counter_entry_uses_the_same_risk_budget_in_demo_and_live(self):
+    def test_macro_counter_entry_is_blocked_in_demo_and_live(self):
+        """只允许顺势开仓：山寨币逆 BTC/ETH 大盘 4H 做多，无论置信度高低、模拟/实盘一律拦截。"""
         settings = {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": "72"}
-        # 风险占比与逆势缩放是 risk_constants 导入期绑定的模块常量，会随本机
-        # trading_settings.json 漂移；钉成代码默认基线，让 1R 预算断言只检验口径一致性。
-        risk_budget = {
-            "scripts.trader.entry_execution.RISK_PER_TRADE_EQUITY_RATIO": 0.02,
-            "scripts.trader.entry_execution.MAX_RISK_PER_TRADE_USDT": 0.0,
-            "scripts.trader.entry_execution.COUNTER_4H_RISK_SCALE": 0.5,
-        }
         for mode in ("demo", "live"):
-            h = self._brain(conf=74)
+            h = self._brain(conf=95)
             h.entry_conf_gate = 70
             h.other_factors = [
                 {**h.factor, "trend_4h_bearish": True},
@@ -266,14 +260,10 @@ class EntryAcceptedTest(unittest.TestCase):
             env = okx_runtime.OKXEnvironment(mode, "", "", "")
             with self.subTest(mode=mode), patch.dict(os.environ, settings), patch.object(
                 okx_runtime, "_FROZEN_ENVIRONMENT", env,
-            ), ExitStack() as stack:
-                for target, value in risk_budget.items():
-                    stack.enter_context(patch(target, value))
+            ):
                 h.run()
-                self.assertEqual(len(h.submitted), 1)
-                args, _ = h.submitted[0]
-                self.assertEqual(args[0], alt)
-                self.assertAlmostEqual(args[3], 0.2)
+                self.assertEqual(h.submitted, [], "逆大盘 4H 的山寨多单必须被硬闸拦截")
+                self.assertIn("逆大盘4H", h.printed.getvalue())
 
     def test_notification_carries_the_clamped_leverage_not_a_hardcoded_three(self):
         """审计 D：曾恒写 3 —— 5x 仓实开也只通知「3x 杠杆」（票圈谎报）。"""
@@ -483,7 +473,11 @@ class SubmittedBracketTest(unittest.TestCase):
 
 
 class CounterTrendHardGateTest(unittest.TestCase):
-    """逆 1H 趋势硬闸：开仓方向与 1H 趋势相反时执行层无条件拒绝（v2 同样生效）。"""
+    """顺势开仓硬闸：只允许顺势开仓、顺大逆小。
+
+    逆 4H 或逆大盘 4H 一律拒绝（不设置信度门槛、双引擎/策略均不豁免）；
+    逆 1H 只有在 4H（标的或大盘）同向确认时才作为顺大逆小的回踩/反抽放行。
+    """
 
     def _xrp_bear_factor(self):
         return {
@@ -499,18 +493,18 @@ class CounterTrendHardGateTest(unittest.TestCase):
 
         entry_execution._reset_cycle_budget(set())
         f = self._xrp_bear_factor()
-        with patch.object(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 75.0):
-            ok, sz, margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
-                is_long=True, f=f, ai_conf=95.0, limit_px=0.7777, sl_px=0.767,
-                actual_sz=100.0, ai_margin=200.0, ai_lever=7.0, ct_val=1.0,
-                step_sz=1.0, min_sz=1.0, usdt_available=900.0, asset_margin_cap=600.0,
-                all_factors=[f], trackers={},
-                ai_decision={"schema_version": "llm_portfolio_v2",
-                             "counter_4h_policy": "llm_decides", "risk_weight_r": 0.5},
-            )
+        ok, sz, margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+            is_long=True, f=f, ai_conf=95.0, limit_px=0.7777, sl_px=0.767,
+            actual_sz=100.0, ai_margin=200.0, ai_lever=7.0, ct_val=1.0,
+            step_sz=1.0, min_sz=1.0, usdt_available=900.0, asset_margin_cap=600.0,
+            all_factors=[f], trackers={},
+            ai_decision={"schema_version": "llm_portfolio_v2",
+                         "counter_4h_policy": "llm_decides", "risk_weight_r": 0.5},
+        )
         self.assertFalse(ok)
         self.assertEqual((sz, margin), (0.0, 0.0))
-        self.assertIn("逆1H趋势硬闸", reason)
+        self.assertIn("顺势开仓硬闸", reason)
+        self.assertIn("逆4H趋势", reason)
 
     def test_counter_1h_short_is_blocked_symmetrically(self):
         from scripts.trader import entry_execution
@@ -530,7 +524,8 @@ class CounterTrendHardGateTest(unittest.TestCase):
             all_factors=[f], trackers={},
         )
         self.assertFalse(ok)
-        self.assertIn("逆1H趋势硬闸", reason)
+        self.assertIn("顺势开仓硬闸", reason)
+        self.assertIn("逆4H趋势", reason)
 
     def test_text_trend_fields_also_trigger_hard_gate(self):
         from scripts.trader import entry_execution
@@ -547,7 +542,8 @@ class CounterTrendHardGateTest(unittest.TestCase):
             all_factors=[f], trackers={},
         )
         self.assertFalse(ok)
-        self.assertIn("逆1H趋势硬闸", reason)
+        self.assertIn("顺势开仓硬闸", reason)
+        self.assertIn("逆4H趋势", reason)
 
     def test_aligned_1h_long_still_passes(self):
         from scripts.trader import entry_execution
@@ -561,7 +557,6 @@ class CounterTrendHardGateTest(unittest.TestCase):
             "market_regime": "BULL_TREND", "structure_1h": "HH_HL",
         }
         with (
-            patch.object(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 75.0),
             patch.object(entry_execution, "RISK_PER_TRADE_EQUITY_RATIO", 0.02),
             patch.object(entry_execution, "MAX_RISK_PER_TRADE_USDT", 0.0),
             patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}),
@@ -585,10 +580,7 @@ class CounterTrendHardGateTest(unittest.TestCase):
             "trend_4h_bearish": True, "trend_4h_bullish": False,
             "market_regime": "BULL_TREND", "structure_1h": "HH_HL",
         }
-        with (
-            patch.object(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 75.0),
-            patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}),
-        ):
+        with patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}):
             ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=True, f=f, ai_conf=64.0, limit_px=100.0, sl_px=98.0,
                 actual_sz=50.0, ai_margin=600.0, ai_lever=5.0, ct_val=1.0,
@@ -598,10 +590,11 @@ class CounterTrendHardGateTest(unittest.TestCase):
                              "counter_4h_policy": "llm_decides", "risk_weight_r": 0.5},
             )
         self.assertFalse(ok)
-        self.assertIn("逆4H", reason)
+        self.assertIn("顺势开仓硬闸", reason)
+        self.assertIn("逆4H趋势", reason)
 
     def test_counter_1h_but_4h_aligned_pullback_still_passes(self):
-        """4H 多头下的 1H 回踩做多仍属顺势回踩，不被双逆硬闸误杀。"""
+        """4H 多头下的 1H 回踩做多属「顺大逆小」，不被顺势开仓硬闸误杀。"""
         from scripts.trader import entry_execution
 
         entry_execution._reset_cycle_budget(set())
@@ -613,7 +606,6 @@ class CounterTrendHardGateTest(unittest.TestCase):
             "market_regime": "BEAR_TREND", "structure_1h": "LH_LL",
         }
         with (
-            patch.object(entry_execution, "COUNTER_4H_MIN_CONFIDENCE", 75.0),
             patch.object(entry_execution, "RISK_PER_TRADE_EQUITY_RATIO", 0.02),
             patch.object(entry_execution, "MAX_RISK_PER_TRADE_USDT", 0.0),
             patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}),
@@ -649,7 +641,7 @@ class CounterTrendHardGateTest(unittest.TestCase):
                              "counter_4h_policy": "llm_decides", "risk_weight_r": 0.5},
             )
         self.assertFalse(ok)
-        self.assertIn("逆1H趋势硬闸", reason)
+        self.assertIn("顺势开仓硬闸", reason)
         self.assertIn("逆大盘4H", reason)
 
     def test_execute_entry_scan_blocks_counter_1h_long(self):
@@ -661,4 +653,71 @@ class CounterTrendHardGateTest(unittest.TestCase):
                         market_regime="BEAR_TREND", structure_1h="LH_LL")
         h.run()
         self.assertEqual(h.submitted, [], "逆 1H 且逆 4H 的多单必须在执行层被硬闸拦截")
-        self.assertIn("逆1H趋势硬闸", h.printed.getvalue())
+        self.assertIn("顺势开仓硬闸", h.printed.getvalue())
+
+    def test_counter_1h_with_4h_neutral_is_blocked(self):
+        """4H 中性（无同向确认）时的逆 1H 摸顶/抄底必须拒绝。"""
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 1.0, "atr_1h": 1.0,
+            "trend_1h_bearish": True, "trend_1h_bullish": False,
+            "market_regime": "BEAR_TREND", "structure_1h": "LH_LL",
+        }
+        with patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}):
+            ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f=f, ai_conf=95.0, limit_px=100.0, sl_px=98.0,
+                actual_sz=50.0, ai_margin=600.0, ai_lever=5.0, ct_val=1.0,
+                step_sz=0.1, min_sz=0.1, usdt_available=5000.0, asset_margin_cap=1000.0,
+                all_factors=[f], trackers={},
+            )
+        self.assertFalse(ok)
+        self.assertIn("顺势开仓硬闸", reason)
+        self.assertIn("4H未同向确认", reason)
+
+    def test_counter_4h_blocked_regardless_of_confidence_or_macro_filter_off(self):
+        """逆 4H 一律拒绝：不再有 80% 置信度门槛，也不受大盘过滤开关影响。"""
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 1.0, "atr_1h": 1.0,
+            "trend_1h_bullish": True, "trend_1h_bearish": False,
+            "trend_4h_bearish": True, "trend_4h_bullish": False,
+            "market_regime": "BULL_TREND", "structure_1h": "HH_HL",
+        }
+        with patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "0"}):
+            ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+                is_long=True, f=f, ai_conf=99.0, limit_px=100.0, sl_px=98.0,
+                actual_sz=50.0, ai_margin=600.0, ai_lever=5.0, ct_val=1.0,
+                step_sz=0.1, min_sz=0.1, usdt_available=5000.0, asset_margin_cap=1000.0,
+                all_factors=[f], trackers={},
+            )
+        self.assertFalse(ok)
+        self.assertIn("逆4H趋势", reason)
+
+    def test_macro_counter_alt_long_blocked_even_at_high_confidence(self):
+        """山寨币逆 BTC/ETH 大盘 4H 方向：即使高置信度也一律拒绝。"""
+        from scripts.trader import entry_execution
+
+        entry_execution._reset_cycle_budget(set())
+        f = {
+            "instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum",
+            "atr": 1.0, "atr_1h": 1.0,
+            "trend_1h_bullish": True, "trend_1h_bearish": False,
+            "trend_4h_bullish": True, "trend_4h_bearish": False,
+            "market_regime": "BULL_TREND", "structure_1h": "HH_HL",
+        }
+        btc = {"instId": "BTC-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False}
+        eth = {"instId": "ETH-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False}
+        ok, _sz, _margin, reason = entry_execution._apply_phase2b_entry_risk_controls(
+            is_long=True, f=f, ai_conf=99.0, limit_px=100.0, sl_px=98.0,
+            actual_sz=50.0, ai_margin=600.0, ai_lever=5.0, ct_val=1.0,
+            step_sz=0.1, min_sz=0.1, usdt_available=5000.0, asset_margin_cap=1000.0,
+            all_factors=[f, btc, eth], trackers={},
+        )
+        self.assertFalse(ok)
+        self.assertIn("逆大盘4H", reason)

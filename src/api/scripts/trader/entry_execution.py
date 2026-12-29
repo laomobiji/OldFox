@@ -13,7 +13,6 @@ try:
     from scripts.risk_constants import (
         MAX_PORTFOLIO_OPEN_RISK_R,
         COUNTER_4H_RISK_SCALE,
-        COUNTER_4H_MIN_CONFIDENCE,
         RISK_PER_TRADE_EQUITY_RATIO,
         MAX_RISK_PER_TRADE_USDT,
         ADX_MIN_ENTRY,
@@ -24,7 +23,6 @@ except Exception:
         from risk_constants import (
             MAX_PORTFOLIO_OPEN_RISK_R,
             COUNTER_4H_RISK_SCALE,
-            COUNTER_4H_MIN_CONFIDENCE,
             RISK_PER_TRADE_EQUITY_RATIO,
             MAX_RISK_PER_TRADE_USDT,
             ADX_MIN_ENTRY,
@@ -33,7 +31,6 @@ except Exception:
     except Exception:
         MAX_PORTFOLIO_OPEN_RISK_R = 3.0
         COUNTER_4H_RISK_SCALE = 0.5
-        COUNTER_4H_MIN_CONFIDENCE = 80.0
         RISK_PER_TRADE_EQUITY_RATIO = 0.02
         MAX_RISK_PER_TRADE_USDT = 0.0
         ADX_MIN_ENTRY = 14.0
@@ -42,7 +39,7 @@ except Exception:
 
 from astra_backend.exchanges.base import canonical_base
 from scripts.factors.dual_engine import trend_guard_quote_ok
-from scripts.risk_constants import macro_counter_min_confidence, macro_counter_filter_enabled, max_initial_entry_risk_r
+from scripts.risk_constants import max_initial_entry_risk_r
 from scripts.okx_runtime import current_environment
 
 try:
@@ -187,7 +184,7 @@ def _factor_4h_bias(item: Dict[str, Any]) -> str:
 
 
 def _is_counter_1h_trend(is_long: bool, f: Dict[str, Any]) -> Tuple[bool, str]:
-    """判定开仓方向是否逆 1H 趋势（与逆 4H/大盘共同组成执行层双逆硬闸）。"""
+    """判定开仓方向是否逆 1H 趋势（仅作为“顺大逆小”判断的 1H 回踩维度）。"""
     if not isinstance(f, dict):
         return False, ""
     regime = str(f.get("market_regime") or "").strip().upper()
@@ -212,19 +209,10 @@ def _is_counter_1h_trend(is_long: bool, f: Dict[str, Any]) -> Tuple[bool, str]:
     return False, ""
 
 
-def _is_macro_leader_counter_trend(
-    is_long: bool,
-    f: Dict[str, Any],
-    all_factors: Optional[List[Dict[str, Any]]],
-) -> Tuple[bool, str]:
-    """联动 BTC/ETH 大盘 4H 方向：防山寨币因局部 4H 滞后在大盘单边熊市里逆势群多。"""
-    if not macro_counter_filter_enabled():
-        return False, ""
+def _macro_leader_4h_bias(all_factors: Optional[List[Dict[str, Any]]]) -> str:
+    """返回 BTC/ETH 大盘 4H 综合方向 ('bull' | 'bear' | 'neutral')。"""
     if not all_factors:
-        return False, ""
-    inst_id = str((f or {}).get("instId") or "").upper()
-    if canonical_base(inst_id) in ("BTC", "ETH"):
-        return False, ""
+        return "neutral"
     biases: Dict[str, str] = {}
     for row in all_factors:
         if not isinstance(row, dict):
@@ -234,9 +222,30 @@ def _is_macro_leader_counter_trend(
             biases[rbase] = _factor_4h_bias(row)
     btc_bias = biases.get("BTC", "neutral")
     eth_bias = biases.get("ETH", "neutral")
-    if is_long and btc_bias == "bear" and eth_bias != "bull":
+    if btc_bias == "bull" and eth_bias != "bear":
+        return "bull"
+    if btc_bias == "bear" and eth_bias != "bull":
+        return "bear"
+    if btc_bias == "neutral" and eth_bias in ("bull", "bear"):
+        return eth_bias
+    return "neutral"
+
+
+def _is_macro_leader_counter_trend(
+    is_long: bool,
+    f: Dict[str, Any],
+    all_factors: Optional[List[Dict[str, Any]]],
+) -> Tuple[bool, str]:
+    """联动 BTC/ETH 大盘 4H 方向：只允许顺大盘方向开仓，逆大盘一律拒绝。"""
+    if not all_factors:
+        return False, ""
+    inst_id = str((f or {}).get("instId") or "").upper()
+    if canonical_base(inst_id) in ("BTC", "ETH"):
+        return False, ""
+    leader_bias = _macro_leader_4h_bias(all_factors)
+    if is_long and leader_bias == "bear":
         return True, "大盘BTC/ETH处于4H空头压制"
-    if not is_long and btc_bias == "bull" and eth_bias != "bear":
+    if not is_long and leader_bias == "bull":
         return True, "大盘BTC/ETH处于4H多头格局"
     return False, ""
 
@@ -363,52 +372,56 @@ def _apply_phase2b_entry_risk_controls(
     is_scale_in: bool = False,
     ai_decision: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, float, float, str]:
-    """Phase 2B 入场风控前置：逆1H且逆4H/大盘硬闸 + 自身+大盘逆4H过滤缩放 + 最小SL带宽检查 + 组合在途总风险R上限 + 相关性R + 1R仓位。"""
-    is_dual_engine = bool((f or {}).get("_dual_engine_setup"))
+    """Phase 2B 入场风控前置：顺势开仓硬闸（只允许顺势、顺大逆小）+ 最小SL带宽检查 + 组合在途总风险R上限 + 相关性R + 1R仓位。
+
+    顺势开仓硬闸（执行层强制，任何策略/置信度/双引擎都不豁免）：
+    1) 开仓方向逆标的自身 4H 趋势 => 一律拒绝；
+    2) 开仓方向逆 BTC/ETH 大盘 4H 趋势 => 一律拒绝；
+    3) 开仓方向逆 1H 趋势：只有当 4H（标的或大盘）同向确认时，才视为「顺大逆小」的
+       回踩/反抽入场并允许放行（按逆势风险缩放），否则一律拒绝（4H 中性不构成顺势依据）。
+    """
+    side_label = "做多" if is_long else "做空"
+    side_bias = "bull" if is_long else "bear"
     is_v2_llm = isinstance(ai_decision, dict) and (
         ai_decision.get("schema_version") == "llm_portfolio_v2"
         or ai_decision.get("strategy_mode") == "llm_portfolio_v2"
         or ai_decision.get("counter_4h_policy") == "llm_decides"
     )
-    raw_counter_4h = _is_counter_4h(is_long, f)
-    raw_macro_counter, raw_macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
-    # 双逆硬闸：1H 趋势与开仓方向相反，且 4H 或大盘 4H 也反向时无条件拒绝
-    # （允许 4H 顺大势下的 1H 回踩/反抽，但禁止扫单收回等双逆反转试探）。
+    counter_4h = _is_counter_4h(is_long, f)
+    macro_counter, macro_reason = _is_macro_leader_counter_trend(is_long, f, all_factors)
     counter_1h, counter_1h_reason = _is_counter_1h_trend(is_long, f)
-    if counter_1h and (raw_counter_4h or raw_macro_counter):
-        side_label = "做多" if is_long else "做空"
-        counter_4h_desc = "逆4H趋势" if raw_counter_4h else f"逆大盘4H({raw_macro_reason})"
+
+    # 硬闸 1：逆 4H 一律拒绝（不再设置信度软门槛）。
+    if counter_4h:
+        extra = f"且逆1H({counter_1h_reason})" if counter_1h else ""
         return (
             False,
             0.0,
             0.0,
-            f"逆1H趋势硬闸：{counter_1h_reason} 且 {counter_4h_desc}，禁止{side_label}",
+            f"顺势开仓硬闸：逆4H趋势{extra}，禁止{side_label}",
         )
-    if is_dual_engine:
-        counter_4h = False
-        macro_counter, macro_reason = False, ""
-    else:
-        counter_4h = raw_counter_4h
-        macro_counter, macro_reason = raw_macro_counter, raw_macro_reason
-    if counter_4h and float(ai_conf or 0.0) < float(COUNTER_4H_MIN_CONFIDENCE):
-        return (
-            False,
-            0.0,
-            0.0,
-            f"逆4H大势置信度不足 ({float(ai_conf or 0.0):.1f}% < {COUNTER_4H_MIN_CONFIDENCE:g}%)",
-        )
+    # 硬闸 2：逆大盘 4H 一律拒绝（不再设置信度软门槛）。
     if macro_counter:
-        macro_min_confidence = COUNTER_4H_MIN_CONFIDENCE
-        local_trend = "bull" if is_long else "bear"
-        if not is_scale_in and not counter_4h and _factor_4h_bias(f) == local_trend:
-            macro_min_confidence = macro_counter_min_confidence()
-        if float(ai_conf or 0.0) < macro_min_confidence:
-            return (
-                False,
-                0.0,
-                0.0,
-                f"逆大盘({macro_reason})且置信度不足 ({float(ai_conf or 0.0):.1f}% < {macro_min_confidence:g}%)",
-            )
+        extra = f"且逆1H({counter_1h_reason})" if counter_1h else ""
+        return (
+            False,
+            0.0,
+            0.0,
+            f"顺势开仓硬闸：逆大盘4H({macro_reason}){extra}，禁止{side_label}",
+        )
+    # 硬闸 3：逆 1H 只有在 4H 明确同向（顺大逆小）时才允许，否则属于逆势摸顶/抄底。
+    own_4h_bias = _factor_4h_bias(f)
+    leader_4h_bias = _macro_leader_4h_bias(all_factors) if canonical_base(str((f or {}).get("instId") or "")) not in ("BTC", "ETH") else "neutral"
+    big_align = (own_4h_bias == side_bias) or (leader_4h_bias == side_bias)
+    small_counter = counter_1h and not big_align
+    if small_counter:
+        return (
+            False,
+            0.0,
+            0.0,
+            f"顺势开仓硬闸：逆1H趋势({counter_1h_reason})且4H未同向确认，禁止{side_label}",
+        )
+
     if is_v2_llm:
         try:
             _rw_raw = float((ai_decision or {}).get("risk_weight_r") or 1.0)
@@ -416,7 +429,8 @@ def _apply_phase2b_entry_risk_controls(
             _rw_raw = 1.0
         risk_scale = max(0.25, min(1.0, _rw_raw))
     else:
-        risk_scale = float(COUNTER_4H_RISK_SCALE) if (counter_4h or macro_counter) else 1.0
+        # 「顺大逆小」的 1H 回踩/反抽按逆势风险缩放执行。
+        risk_scale = float(COUNTER_4H_RISK_SCALE) if counter_1h else 1.0
         if not is_scale_in:
             risk_scale *= max_initial_entry_risk_r()
     _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)

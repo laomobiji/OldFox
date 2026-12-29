@@ -320,8 +320,9 @@ def freeze_draft(draft: StrategyDraft) -> dict:
         spec.pop("entry_policy")
     if draft.position_handoff == "isolate_legacy":
         spec.pop("position_handoff", None)
+    # 只允许顺势开仓：新冻结的 V2 策略默认走严格顺势硬闸（strict_4h），不再默认交给 LLM 自行裁决。
     if draft.mode == "llm_portfolio_v2" and draft.counter_4h_policy is None:
-        spec["counter_4h_policy"] = "llm_decides"
+        spec["counter_4h_policy"] = "strict_4h"
     elif draft.counter_4h_policy is None:
         spec.pop("counter_4h_policy", None)
     if draft.wakeup_policy is None:
@@ -454,7 +455,7 @@ def migrate_active_llm_strategy(account: str, *, expected: str, actor: str) -> d
             mode=ONLINE_STRATEGY_MODE,
             schema_version=ONLINE_STRATEGY_MODE,
             parent_version_id=expected,
-            counter_4h_policy=source.get("counter_4h_policy") or "llm_decides",
+            counter_4h_policy=source.get("counter_4h_policy") or "strict_4h",
             position_handoff="isolate_legacy",
         )
         OnlineStrategyDraft.model_validate({k: spec[k] for k in OnlineStrategyDraft.model_fields if k in spec})

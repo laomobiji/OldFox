@@ -364,7 +364,8 @@ class AgentWriteProposalsAndApprovalTests(_AgentSandboxCase):
             "propose_risk_update",
             {"values": {"ASTRA_MAX_LEVERAGE": target_lev, "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": 74}},
         )
-        self.assertIn("顺标的逆大盘首开生效门槛为 74%", item_safe["warnings"][0])
+        self.assertIn("顺势开仓硬闸", item_safe["warnings"][0])
+        self.assertIn("顺大逆小的逆 1H 门槛为 74%", item_safe["warnings"][0])
         item_risky = agent_tools_write.build_proposal_item(
             "propose_risk_update",
             {"values": {"ASTRA_SINGLE_ASSET_EQUITY_RATIO": 1.0}},

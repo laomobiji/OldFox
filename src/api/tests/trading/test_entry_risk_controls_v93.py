@@ -62,7 +62,8 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             )
             self.assertTrue(ok_wide)
 
-    def test_btc_eth_4h_bear_regime_blocks_low_conf_alt_long_and_scales_high_conf(self):
+    def test_btc_eth_4h_bear_regime_blocks_alt_long_at_any_confidence(self):
+        """只允许顺势：BTC/ETH 4H 空头时，山寨币多单一律拒绝（不再给高置信度放行）。"""
         universe = [
             {"instId": "BTC-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
             {"instId": "ETH-USDT-SWAP", "trend_4h_bearish": True, "trend_4h_bullish": False},
@@ -73,50 +74,30 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
             patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_FILTER": "1", "ASTRA_MIN_STOP_LOSS_ATR_MULT": "1.35"}),
             patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", live),
         ):
-            # Confidence below the shared 72% floor is blocked.
-            ok_low, _, _, why = entry_execution._apply_phase2b_entry_risk_controls(
-                is_long=True,
-                f=universe[2],
-                ai_conf=71.9,
-                limit_px=100.0,
-                sl_px=98.0,
-                actual_sz=50.0,
-                ai_margin=600.0,
-                ai_lever=5.0,
-                ct_val=1.0,
-                step_sz=0.1,
-                min_sz=0.1,
-                usdt_available=5000.0,
-                asset_margin_cap=1000.0,
-                all_factors=universe,
-                trackers={},
-            )
-            self.assertFalse(ok_low)
-            self.assertIn("逆大盘", why)
+            for conf in (71.9, 85.0, 99.0):
+                with self.subTest(conf=conf):
+                    ok_long, _, _, why = entry_execution._apply_phase2b_entry_risk_controls(
+                        is_long=True,
+                        f=universe[2],
+                        ai_conf=conf,
+                        limit_px=100.0,
+                        sl_px=98.0,
+                        actual_sz=50.0,
+                        ai_margin=600.0,
+                        ai_lever=5.0,
+                        ct_val=1.0,
+                        step_sz=0.1,
+                        min_sz=0.1,
+                        usdt_available=5000.0,
+                        asset_margin_cap=1000.0,
+                        all_factors=universe,
+                        trackers={},
+                    )
+                    self.assertFalse(ok_long)
+                    self.assertIn("逆大盘4H", why)
 
-            # High conf (85) allowed but scaled 0.5x (25.0 instead of 50.0)
-            ok_hi, scaled_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
-                is_long=True,
-                f=universe[2],
-                ai_conf=85.0,
-                limit_px=100.0,
-                sl_px=98.0,
-                actual_sz=50.0,
-                ai_margin=1000.0,
-                ai_lever=5.0,
-                ct_val=1.0,
-                step_sz=0.1,
-                min_sz=0.1,
-                usdt_available=5000.0,
-                asset_margin_cap=1000.0,
-                all_factors=universe,
-                trackers={},
-            )
-            self.assertTrue(ok_hi)
-            self.assertAlmostEqual(scaled_sz, 25.0, places=4)
-
-            # Short in the same BTC/ETH 4H bear regime is NOT penalized even at conf=72
-            ok_short, full_sz, _, _ = entry_execution._apply_phase2b_entry_risk_controls(
+            # 顺大盘 4H 同样的空头方向：正常全额通过（不缩放）
+            ok_short, full_sz, _, why_short = entry_execution._apply_phase2b_entry_risk_controls(
                 is_long=False,
                 f={"instId": "SOL-USDT-SWAP", "tier": "tier_2_momentum", "atr": 0.8, "trend_4h_bearish": True, "trend_4h_bullish": False},
                 ai_conf=72.0,
@@ -133,10 +114,11 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                 all_factors=universe,
                 trackers={},
             )
-            self.assertTrue(ok_short)
+            self.assertTrue(ok_short, why_short)
             self.assertAlmostEqual(full_sz, 50.0, places=4)
 
-    def test_macro_permission_applies_to_aligned_new_entries_in_both_directions(self):
+    def test_trend_only_gate_applies_to_aligned_new_entries_in_both_directions(self):
+        """顺 4H 且顺大盘的新开仓直接放行；逆 4H/逆大盘（含顺标的逆大盘）一律拒绝。"""
         demo = okx_runtime.OKXEnvironment("demo", "", "", "")
         settings = {
             "ASTRA_MACRO_COUNTER_FILTER": "1",
@@ -145,7 +127,7 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
         }
         with patch.dict(os.environ, settings), patch.object(okx_runtime, "_FROZEN_ENVIRONMENT", demo):
             for is_long in (True, False):
-                leader_bias = {"trend_4h_bullish": not is_long, "trend_4h_bearish": is_long}
+                leader_bias = {"trend_4h_bullish": is_long, "trend_4h_bearish": not is_long}
                 leaders = [
                     {"instId": inst_id, **leader_bias}
                     for inst_id in ("BTC-USDT-SWAP", "ETH-USDT-SWAP")
@@ -160,14 +142,14 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                     "all_factors": leaders, "trackers": {},
                 }
                 with self.subTest(is_long=is_long):
-                    ok, size, _, _ = entry_execution._apply_phase2b_entry_risk_controls(**args)
-                    self.assertTrue(ok)
-                    self.assertAlmostEqual(size, 25.0)
+                    ok, size, _, why_ok = entry_execution._apply_phase2b_entry_risk_controls(**args)
+                    self.assertTrue(ok, why_ok)
+                    self.assertAlmostEqual(size, 50.0)
                     for change, reason in (
-                        ({"ai_conf": 71.9}, "< 72%"),
-                        ({"is_scale_in": True}, "< 80%"),
-                        ({"f": alt}, "< 80%"),
-                        ({"f": {**alt, **leader_bias}}, "逆4H"),
+                        ({"f": {**alt, "trend_1h_bullish": not is_long, "trend_1h_bearish": is_long},
+                          "all_factors": [{"instId": i} for i in ("BTC-USDT-SWAP", "ETH-USDT-SWAP")]}, "4H未同向确认"),
+                        ({"f": {**alt, "trend_4h_bullish": not is_long, "trend_4h_bearish": is_long}}, "逆4H趋势"),
+                        ({"all_factors": [{"instId": i, "trend_4h_bullish": not is_long, "trend_4h_bearish": is_long} for i in ("BTC-USDT-SWAP", "ETH-USDT-SWAP")]}, "逆大盘4H"),
                         ({"sl_px": 99.5 if is_long else 100.5}, "止损过窄"),
                     ):
                         with self.subTest(change=change):
@@ -175,9 +157,11 @@ class EntryRiskControlsV93Tests(unittest.TestCase):
                             self.assertFalse(allowed)
                             self.assertIn(reason, why)
 
-            self.assertIn("可按 72% 门槛评估", abt.build_risk_budget_text(5000.0))
-            for value, effective in (("76", 76.0), ("100", 80.0), ("0", rc.MIN_ENTRY_CONFIDENCE)):
-                with self.subTest(value=value), patch.dict(os.environ, {"ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": value}):
+            self.assertIn("顺势开仓硬闸", abt.build_risk_budget_text(5000.0))
+            for value, effective in (("76", 76.0), ("100", 80.0), ("0", 65.0)):
+                with self.subTest(value=value), patch.dict(
+                    os.environ, {"ASTRA_MACRO_COUNTER_MIN_CONFIDENCE": value},
+                ), patch.object(rc, "MIN_ENTRY_CONFIDENCE", 65.0), patch.object(rc, "COUNTER_4H_MIN_CONFIDENCE", 80.0):
                     self.assertEqual(rc.macro_counter_min_confidence(), effective)
 
     def test_atr_floor_unified_across_risk_constants_and_packages(self):

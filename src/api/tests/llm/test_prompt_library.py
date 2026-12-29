@@ -225,13 +225,13 @@ class PromptLibraryTests(unittest.TestCase):
         check = library.validate_profile(prof)
         self.assertTrue(check["valid"], f"新样板校验失败: {check['errors']}")
 
-        # 2b. 英文档随上游 v1.7.1 合入，同样保留双逆硬闸并通过只读契约校验
+        # 2b. 英文档随上游 v1.7.1 合入，并按「只允许顺势开仓、顺大逆小」改为顺势开仓硬闸
         en_prof = library.get_profile("allpattern_swing_en")
         self.assertEqual(en_prof["name"], "All-Pattern Swing Strategy (EN)")
         self.assertTrue(library.validate_profile(en_prof)["valid"],
                         library.validate_profile(en_prof)["errors"])
-        self.assertIn("Counter-Trend Hard Gate", json.dumps(en_prof, ensure_ascii=False))
-        self.assertIn("双逆硬闸", json.dumps(prof, ensure_ascii=False))
+        self.assertIn("Trend-Only Hard Gate", json.dumps(en_prof, ensure_ascii=False))
+        self.assertIn("顺势开仓硬闸", json.dumps(prof, ensure_ascii=False))
 
         # 3. all_profiles 返回全部出厂方案（allpattern_swing 在前，其余按基线顺序）
         ids = [p["id"] for p in library.all_profiles()]

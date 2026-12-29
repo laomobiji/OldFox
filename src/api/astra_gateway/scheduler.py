@@ -36,9 +36,13 @@ JOBS = (
     JobSpec("trader", "ai_factor_trader.py", 15 * 60, 1260),
     # 子账户跟单：每分钟同步主账户持仓，只做交易所读写与风控定仓，不调用 AI
     JobSpec("copy_trader", "copy_trader.py", 60, 90, offset_seconds=15),
+    # 限价单成交后快速补建主账户追踪器：把成交→建档窗口从 15 分钟缩到约 1 分钟
+    JobSpec("tracker_adopt", "tracker_adopt.py", 60, 90, offset_seconds=45),
     JobSpec("protection_watchdog", "protection_watchdog.py", 30, 25),
     JobSpec("event_sentinel", "event_sentinel.py", 60, 50),
     JobSpec("factor_library", "factor_library.py", 60, 55),
+    # 每日交易池轮动：把标的池末尾 5 个位置替换为 24H 涨幅最高的 5 个标的
+    JobSpec("instrument_pool_rotation", "instrument_pool_rotator.py", None, 180, default_times=("00:05",)),
     JobSpec("news", "news_sentiment_harvester.py", 10 * 60, 300, offset_seconds=180),
     JobSpec("history_ingest", "backtest/ingest_history.py", 6 * 60 * 60, 300, offset_seconds=240,
             args=("--incremental", "--bars", "1m,15m,1H,4H", "--mark-prices", "--oi-history")),
