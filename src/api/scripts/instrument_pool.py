@@ -373,6 +373,61 @@ def from_exchange_spec(spec: Any) -> dict[str, Any]:
 
 REQUIRED_POOL_FIELDS = ("instId", "name", "ctVal")
 
+# 交易池末尾轮动位（每日涨幅榜替换进来的最后 N 个标的）只用小仓位试错
+POOL_TAIL_SLOTS_DEFAULT = 5
+POOL_TAIL_RISK_SCALE_DEFAULT = 0.3
+
+
+def pool_tail_slots() -> int:
+    try:
+        slots = int(float(os.getenv("ASTRA_POOL_TAIL_SLOTS", "") or POOL_TAIL_SLOTS_DEFAULT))
+    except (TypeError, ValueError):
+        slots = POOL_TAIL_SLOTS_DEFAULT
+    return max(0, slots)
+
+
+def pool_tail_risk_scale() -> float:
+    try:
+        scale = float(os.getenv("ASTRA_POOL_TAIL_RISK_SCALE", "") or POOL_TAIL_RISK_SCALE_DEFAULT)
+    except (TypeError, ValueError):
+        scale = POOL_TAIL_RISK_SCALE_DEFAULT
+    return max(0.05, min(1.0, scale))
+
+
+def pool_tail_inst_ids(slots: int | None = None) -> set[str]:
+    """返回标的池末尾 N 个（默认 5 个）标的的 instId；池长度不足 N+1 时视为无尾部轮动位。"""
+    n = pool_tail_slots() if slots is None else max(0, int(slots))
+    if n <= 0:
+        return set()
+    try:
+        pool = load_instruments()
+    except Exception:
+        return set()
+    if len(pool) <= n:
+        return set()
+    return {
+        str(item.get("instId") or "").strip().upper()
+        for item in pool[-n:]
+        if isinstance(item, dict) and item.get("instId")
+    }
+
+
+def _pool_base(inst_id: str) -> str:
+    try:
+        from astra_backend.exchanges.base import canonical_base
+
+        return canonical_base(str(inst_id or ""))
+    except Exception:
+        return str(inst_id or "").strip().upper().split("-")[0].split("_")[0]
+
+
+def is_pool_tail_inst(inst_id: str, slots: int | None = None) -> bool:
+    """判断 instId 是否属于交易池末尾轮动位（按币种 base 比较，兼容各所符号格式）。"""
+    target = _pool_base(inst_id)
+    if not target:
+        return False
+    return any(_pool_base(tail_id) == target for tail_id in pool_tail_inst_ids(slots))
+
 # 记录标的池加载状态：异常时交易侧 fail-closed（仅风控接管），面板侧保留空状态展示
 _POOL_STATE: Dict[str, Any] = {"status": "unknown", "detail": "", "dropped": []}
 

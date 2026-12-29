@@ -25,6 +25,7 @@ import scripts.okx_rest as okx_rest
 from astra_backend.time_utils import BJ_TZ
 from astra_backend.trading_settings import shared_data_dir
 from scripts import risk_constants as rc
+from scripts.instrument_pool import is_pool_tail_inst, pool_tail_risk_scale
 from scripts.trader.sizing import size_for_stop_risk
 
 LOGGER = logging.getLogger("copy_trader")
@@ -908,6 +909,9 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
                 })
                 continue
             risk_scale = min(1.0, remaining_r)
+        # 交易池末尾轮动位（每日涨幅榜替换的最后 5 个）跟单同样只用小仓位
+        if is_pool_tail_inst(inst):
+            risk_scale *= pool_tail_risk_scale()
 
         side_notional_used = sum(
             _safe_float(pos.get("margin")) * max(1.0, _safe_float(pos.get("lever"), 1.0))

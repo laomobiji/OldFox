@@ -39,6 +39,7 @@ except Exception:
 
 from astra_backend.exchanges.base import canonical_base
 from scripts.factors.dual_engine import trend_guard_quote_ok
+from scripts.instrument_pool import is_pool_tail_inst, pool_tail_risk_scale
 from scripts.risk_constants import max_initial_entry_risk_r
 from scripts.okx_runtime import current_environment
 
@@ -436,6 +437,12 @@ def _apply_phase2b_entry_risk_controls(
     _veto_scale = float((f or {}).get("_veto_risk_scale") or 1.0)
     if 0.0 < _veto_scale < 1.0:
         risk_scale *= max(0.25, min(1.0, _veto_scale))
+    # 交易池末尾轮动位（每日涨幅榜替换的最后 5 个）只用小仓位试错
+    if is_pool_tail_inst(str((f or {}).get("instId") or "")):
+        _tail_scale = pool_tail_risk_scale()
+        if _tail_scale < 1.0:
+            risk_scale *= _tail_scale
+            print(f"[小仓位] {f.get('name') or f.get('instId')} 属交易池末尾轮动位，风险仓位缩放至 {_tail_scale:g}x")
 
     # 禁止用低于噪声底线的超紧止损诱导等风险仓位反比放大张数与手续费
     from scripts.risk_constants import minimum_stop_loss_atr_multiplier

@@ -368,12 +368,14 @@ def execute_ai_position_management(real_pos_dict, trackers, timestamp_full, exec
             except Exception as exc:
                 executed_actions.append(f"[{name}] 云端止损收紧失败，原保护单保持不变（查询异常：{exc}）")
                 return
+            from scripts.trader.protection_ownership import is_manual_leg
             live_algos = [o for o in algo_orders
                           if str(o.get("state", "")).lower() == "live"
                           and str(o.get("posSide", "net")).lower() in {pos_side, "net"}
-                          and o.get("slTriggerPx")]
+                          and o.get("slTriggerPx")
+                          and not is_manual_leg(o, role="sl")]
             if not live_algos:
-                executed_actions.append(f"[{name}] 未找到真实云端止损单，无法更新")
+                executed_actions.append(f"[{name}] 仅找到手动挂的止损单，保持原样不修改")
                 return
             old_sl = float(live_algos[0].get("slTriggerPx", 0) or 0)
             failed_legs = []

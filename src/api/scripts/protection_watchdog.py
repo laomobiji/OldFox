@@ -32,6 +32,7 @@ from scripts.trader.cloud_protection import (
     _remap_leg_algo_ids,
     ensure_cloud_position_protection,
 )
+from scripts.trader.protection_ownership import is_manual_leg, leg_ids
 from scripts.trader.venue_protection import DEFAULT_RENEW_WITHIN_S, _expiry
 
 DATA_DIR = Path(os.environ.get("ASTRA_DATA_DIR") or str(ROOT / "data"))
@@ -227,6 +228,8 @@ def _renew_expiring_leg(
     old_id = str(row.get("algoId") or row.get("slAlgoId") or row.get("tpAlgoId") or "").strip()
     if not old_id:
         return False, "missing_algo_id"
+    if is_manual_leg(row):
+        return False, f"manual_leg_protected:{old_id}"
 
     sl_px = safe_float(row.get("slTriggerPx"), 0.0)
     tp_px = safe_float(row.get("tpTriggerPx"), 0.0)
@@ -302,6 +305,8 @@ def _collect_exit_legs(
                     "px": px,
                     "sz": sz,
                     "cTime": safe_float(row.get("cTime"), 0.0),
+                    "raw": row,
+                    "role": kind,
                 })
     return sl_legs, tp_legs
 
@@ -333,6 +338,8 @@ def _dedupe_excess_legs(
         rows = [r for r in all_algos if str(r.get("instId") or "") == inst]
         sl_legs, tp_legs = _collect_exit_legs(rows, side)
         for legs in (sl_legs, tp_legs):
+            # 用户手动挂的止盈止损不算"超额重复"，永不进入撤销清单
+            legs = [leg for leg in legs if not is_manual_leg(leg["raw"], role=leg["role"])]
             total = sum(leg["sz"] for leg in legs)
             if total <= pos_sz * 1.2 - 1e-9:
                 continue                      # 没有明显重复，保持原样
@@ -558,9 +565,10 @@ def run_protection_watchdog(
             continue
         if str(row.get("state") or "live").lower() not in ("live", "effective", "open", "active"):
             continue
-        for aid in str(row.get("algoId") or row.get("slAlgoId") or row.get("tpAlgoId") or "").split("|"):
-            aid = aid.strip()
-            if aid and aid not in orphan_ids:
+        if is_manual_leg(row):
+            continue
+        for aid in leg_ids(row):
+            if aid not in orphan_ids:
                 orphan_ids.append(aid)
     purged: List[str] = []
     if orphan_ids:

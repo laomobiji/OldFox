@@ -9,8 +9,10 @@ from astra_backend.math_utils import safe_float
 
 try:
     from scripts.tag_markers import normalize_legacy_markers
+    from scripts.trader.protection_ownership import is_manual_leg
 except ImportError:      # scripts/ 在 sys.path 上（双拼写铁律）
     from tag_markers import normalize_legacy_markers
+    from trader.protection_ownership import is_manual_leg
 
 
 def _matching_oco_orders(orders: List[Dict[str, Any]], pos_side: str,
@@ -348,6 +350,8 @@ def sync_cloud_algo_stop(inst_id: str, pos_side: str, new_sl: float, reason: str
             return False
         failed_count = 0
         for current_cloud_sl, _, leg in live_stops.values():
+            if is_manual_leg(leg, role="sl"):
+                continue
             if _at_price(current_cloud_sl, new_sl) or (
                     tighten_only and _stop_at_least(current_cloud_sl, new_sl, pos_side)):
                 continue

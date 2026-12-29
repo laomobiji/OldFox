@@ -951,7 +951,7 @@ def pending_algo_orders(
         contract = str(initial.get("contract") or target or "")
         pos_side, kind, covered = _infer_leg_role_and_side(row, pos_by_key)
         text = str(initial.get("text") or "")
-        owned = bool(re.fullmatch(r"t-astra(?:tp|sl)\d+", text))
+        owned = bool(re.fullmatch(r"t-(?:astra|r20)(?:tp|sl)[A-Za-z0-9_.\-]*", text))
         auto_close = str(initial.get("auto_size") or "") in {"close_long", "close_short"}
         native_close = row.get("order_type") in {"close-long-order", "close-short-order"}
         # Gate 的平仓触发单用 `is_reduce_only`（返回体里没有 `reduce_only`），
@@ -1096,11 +1096,21 @@ def cancel_algo_orders(
 ) -> list[dict[str, Any]]:
     selected = _resolve_env(env)
     adapter = _adapter_for(selected)
+    # 手动止盈止损单绝对不撤：读不到当前委托时 fail-closed，整批跳过
+    try:
+        from scripts.trader.protection_ownership import manual_leg_ids
+        blocked = manual_leg_ids(pending_algo_orders(inst_id=inst_id, env=selected) or [])
+    except Exception as exc:
+        logger.warning("Gate 保护单归属读取失败，跳过本批撤单: %s", exc)
+        return []
     raw_items = [algo_ids] if isinstance(algo_ids, str) else list(algo_ids)
     results: list[dict[str, Any]] = []
     for item in raw_items:
         raw_id = str(item.get("algoId") if isinstance(item, Mapping) else item or "")
         for part_id in (p.strip() for p in raw_id.split("|") if p.strip()):
+            if part_id in blocked:
+                logger.info("Gate 手动止盈止损单不撤销: %s", part_id)
+                continue
             try:
                 adapter.cancel_price_order(part_id, env=selected)
             except Exception as exc:
@@ -1133,6 +1143,17 @@ def amend_algo_sl(
     parts = [p.strip() for p in str(algo_id or "").split("|") if p.strip()]
     sl_id = parts[0] if parts else ""
     tp_id = parts[1] if len(parts) > 1 else ""
+
+    # 手动止盈止损单绝对不改价，也不对其走"先挂后撤"替换
+    try:
+        from scripts.trader.protection_ownership import manual_leg_ids
+        blocked = manual_leg_ids(pending_algo_orders(inst_id=inst_id, env=selected) or [])
+    except Exception as exc:
+        logger.warning("Gate 保护单归属读取失败，跳过本批改价: %s", exc)
+        return []
+    if any(pid in blocked for pid in (sl_id, tp_id)):
+        logger.info("Gate 手动止盈止损单不改价: %s", algo_id)
+        return []
 
     new_sl_id = sl_id
     new_tp_id = tp_id
