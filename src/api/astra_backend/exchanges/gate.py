@@ -49,8 +49,8 @@ _GATE_TEXT_MAX_LEN = 28
 _GATE_TEXT_RE = re.compile(r"^t-[A-Za-z0-9_.\-]{0,27}$")
 
 
-def gate_order_text(text: Any, *, prefix: str = "astra") -> str:
-    """把调用方文案规范成 Gate 可接受的 text；非法时生成 ``t-astra<时间戳>``。"""
+def gate_order_text(text: Any, *, prefix: str = "oldfox") -> str:
+    """把调用方文案规范成 Gate 可接受的 text；非法时生成 ``t-oldfox<时间戳>``。"""
     candidate = str(text or "").strip()
     if _GATE_TEXT_RE.match(candidate):
         return candidate
@@ -864,7 +864,7 @@ class GateAdapter(BaseExchangeAdapter):
             "price": "0",
             "tif": "ioc",
             "reduce_only": True,
-            "text": gate_order_text(text, prefix=f"astra{kind}"),
+            "text": gate_order_text(text, prefix=f"oldfox{kind}"),
         }
         if size is not None and int(size) > 0:
             n = int(size)

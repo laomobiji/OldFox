@@ -861,6 +861,11 @@ def place_algo_oco(
     )
     sl_id = str(placed.get("sl") or "")
     tp_id = str(placed.get("tp") or "")
+    try:
+        from scripts.trader.protection_ownership import register_owned_leg_ids
+        register_owned_leg_ids([sl_id, tp_id])
+    except Exception:
+        pass
     algo_id = f"{sl_id}|{tp_id}" if (sl_id and tp_id) else (sl_id or tp_id)
     return [{
         "algoId": algo_id,
@@ -951,7 +956,7 @@ def pending_algo_orders(
         contract = str(initial.get("contract") or target or "")
         pos_side, kind, covered = _infer_leg_role_and_side(row, pos_by_key)
         text = str(initial.get("text") or "")
-        owned = bool(re.fullmatch(r"t-(?:astra|r20)(?:tp|sl)[A-Za-z0-9_.\-]*", text))
+        owned = bool(re.fullmatch(r"t-(?:oldfox|astra|r20)(?:tp|sl)[A-Za-z0-9_.\-]*", text))
         auto_close = str(initial.get("auto_size") or "") in {"close_long", "close_short"}
         native_close = row.get("order_type") in {"close-long-order", "close-short-order"}
         # Gate 的平仓触发单用 `is_reduce_only`（返回体里没有 `reduce_only`），
@@ -1154,6 +1159,11 @@ def amend_algo_sl(
     if any(pid in blocked for pid in (sl_id, tp_id)):
         logger.info("Gate 手动止盈止损单不改价: %s", algo_id)
         return []
+    try:
+        from scripts.trader.protection_ownership import register_owned_leg_ids
+        register_owned_leg_ids([sl_id, tp_id])
+    except Exception:
+        pass
 
     new_sl_id = sl_id
     new_tp_id = tp_id
@@ -1215,6 +1225,11 @@ def amend_algo_sl(
             env=selected,
         )
 
+    try:
+        from scripts.trader.protection_ownership import register_owned_leg_ids
+        register_owned_leg_ids([new_sl_id, new_tp_id])
+    except Exception:
+        pass
     updated_algo_id = f"{new_sl_id}|{new_tp_id}" if (new_sl_id and new_tp_id) else (new_sl_id or new_tp_id)
     return [{"algoId": updated_algo_id, "sCode": "0", "sMsg": ""}]
 

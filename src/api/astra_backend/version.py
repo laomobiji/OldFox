@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__version__ = "1.0.7"
+__version__ = "1.0.8"
 APP_VERSION = f"v{__version__}"
 APP_NAME = "老狐狸"
 APP_NAME_EN = "OldFox"

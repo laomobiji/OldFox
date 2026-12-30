@@ -70,6 +70,8 @@ credentials.json
 # 用户为了更新只能丢弃改动 —— 丢弃的正是他自己的提示词。
 # 现在提示词库拆成「出厂基线（跟踪）+ 用户改动（本规则忽略）」两个文件。
 src/api/data/*.json
+# 交易池随代码一起提交（每日轮动后与代码改动一并入库）
+!src/api/data/instrument_pool.json
 src/api/data/*.db
 src/api/data/*.db-wal
 src/api/data/*.db-shm

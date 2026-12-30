@@ -133,7 +133,8 @@ def confirm_filled_entry_protection(inst_id, pos_side, size, tp_px, sl_px, statu
 
 def _cleanup_excess_legs(rows, inst_id, pos_side, size, tp_px, sl_px, *, okx_rest):
     """Only prune tagged legs after a distinct full-size bracket is visible."""
-    if not any(row.get("slOwned") or row.get("tpOwned") for row in rows):
+    from scripts.trader.protection_ownership import is_owned_leg
+    if not any(is_owned_leg(row) for row in rows):
         return
     stops = _live_exit_legs(rows, pos_side, "sl")
     profits = _live_exit_legs(rows, pos_side, "tp")
@@ -146,8 +147,10 @@ def _cleanup_excess_legs(rows, inst_id, pos_side, size, tp_px, sl_px, *, okx_res
     tightest = max if pos_side == "long" else min
     keep_sl = tightest(valid_stops, key=lambda leg_id: stops[leg_id][0])
     extra = {leg_id for leg_id, (price, _, row) in stops.items()
-             if leg_id != keep_sl and row.get("slOwned") and _stop_at_least(stops[keep_sl][0], price, pos_side)}
-    extra.update(leg_id for leg_id, (_, _, row) in profits.items() if leg_id != keep_tp and row.get("tpOwned"))
+             if leg_id != keep_sl and is_owned_leg(row, role="sl")
+             and _stop_at_least(stops[keep_sl][0], price, pos_side)}
+    extra.update(leg_id for leg_id, (_, _, row) in profits.items()
+                 if leg_id != keep_tp and is_owned_leg(row, role="tp"))
     if not extra:
         return
     try:

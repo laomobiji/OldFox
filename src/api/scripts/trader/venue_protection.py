@@ -34,8 +34,8 @@ DEFAULT_WATCHDOG_DEBOUNCE_S = 30 * 60
 #: 覆盖缺口容忍度（相对持仓量）：小于千分之一视为浮点噪音，不修
 DEFAULT_TOLERANCE_RATIO = 0.001
 #: 判定"这条腿属于本系统"的文本标记
-OUR_SL_MARKERS = ("astrasl", "stop")
-OUR_TP_MARKERS = ("astratp", "take_profit")
+OUR_SL_MARKERS = ("oldfoxsl", "astrasl", "stop")
+OUR_TP_MARKERS = ("oldfoxtp", "astratp", "take_profit")
 
 
 def _as_float(value: Any) -> Optional[float]:
@@ -67,9 +67,9 @@ def _row_text(row: Dict[str, Any]) -> str:
 def _leg_kind(row: Dict[str, Any]) -> Optional[str]:
     """`"sl"` / `"tp"` / None（None = 不是本系统的保护腿）。"""
     text = _row_text(row)
-    if "astrasl" in text:
+    if "oldfoxsl" in text or "astrasl" in text:
         return "sl"
-    if "astratp" in text:
+    if "oldfoxtp" in text or "astratp" in text:
         return "tp"
     # 没有我们的标签时，只认明确的类型名
     if "take_profit" in text:
@@ -493,7 +493,8 @@ def attribute_protective_orders(positions: Optional[Sequence[Dict[str, Any]]],
         full_close = _is_full_close(row)
         size = abs(_as_float(_leg_size(row)) or 0.0)
         leg_side = _leg_position_side(row)
-        tagged = ("astrasl" in _row_text(row)) or ("astratp" in _row_text(row))
+        _text = _row_text(row)
+        tagged = any(tok in _text for tok in ("oldfoxsl", "oldfoxtp", "astrasl", "astratp"))
         entry = {"symbol": base, "kind": kind, "protects": leg_side,
                  "size": size, "full_close": bool(full_close),
                  "trigger_price": _trigger_price(row),

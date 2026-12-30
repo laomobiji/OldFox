@@ -205,7 +205,8 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     existing_tracker = trackers.get(pos_key) or {}
     if load_position_entry_plan and not (existing_tracker.get("strategy_version") or existing_tracker.get("dual_engine_setup")):
         _entry_plan = load_position_entry_plan(inst_id, _pos_side, curr_pos) or {}
-    if pos_key not in trackers:
+    _is_new_tracker = pos_key not in trackers
+    if _is_new_tracker:
         score, action, reasons, strat_tag, strat_desc = evaluate_asset_signal(f)
         # 建档后首次巡检将决策归因与策略快照写入追踪器，供后续平仓证据归档使用
         _decision_source, _adopted_role = resolve_decision_attribution(inst_id)
@@ -320,6 +321,12 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
         })
 
     t = trackers[pos_key]
+    if _is_new_tracker:
+        try:
+            from scripts.trader.protection_ownership import adopt_existing_protection_legs
+            adopt_existing_protection_legs(inst_id, _pos_side)
+        except Exception:
+            pass
     if not t.get("strategy_version") and _entry_plan.get("strategy_version"):
         t.update({key: _entry_plan[key] for key in ENTRY_STRATEGY_FIELDS if _entry_plan.get(key) is not None})
     if not t.get("position_uid"):
