@@ -19,13 +19,23 @@ def _publish(event_type: str, title: str, message: str, payload: dict | None = N
         return False
 
 
-def _format_symbol(inst: str, venue: str = "okx") -> str:
-    """Format the OKX symbol without hardcoding -SWAP."""
+def _format_symbol(inst: str, venue: str = "gate") -> str:
+    """按执行交易所的标的写法格式化展示符号：Gate 为 ``BASE_USDT``，OKX 为 ``BASE-USDT-SWAP``。"""
     raw = str(inst or "").strip()
     if not raw:
-        return "UNKNOWN-SWAP"
-    clean = raw.replace("-USDT-SWAP", "").replace("-USDT", "").replace("USDT", "").replace("_USDT", "").upper()
-    return f"{clean}-USDT-SWAP"
+        return "UNKNOWN_USDT" if str(venue or "gate").lower() != "okx" else "UNKNOWN-SWAP"
+    upper = raw.upper()
+    is_okx = str(venue or "gate").lower() == "okx"
+    if is_okx:
+        clean = upper.replace("-USDT-SWAP", "").replace("-USDT", "").replace("USDT", "").replace("_USDT", "").rstrip("-")
+        return f"{clean}-USDT-SWAP"
+    clean = upper
+    for suffix in ("-USDT-SWAP", "_USDT", "-USDT", "USDT"):
+        if clean.endswith(suffix):
+            clean = clean[: -len(suffix)]
+            break
+    clean = clean.rstrip("-_")
+    return f"{clean}_USDT"
 
 
 def _clean_px(val: Any) -> Any:
@@ -56,7 +66,7 @@ def notify_trade_open(
     *,
     tp1_px: float | None = None,
     scale_out_ratio: float = 0.50,
-    venue: str = "okx",
+    venue: str = "gate",
     margin_usdt: float | None = None,
     notional_usdt: float | None = None,
     rr_ratio: float | str | None = None,
@@ -71,7 +81,7 @@ def notify_trade_open(
     is_long = "多" in side or "BUY" in side.upper()
     direction_label = "多单 BUY" if is_long else "空单 SELL"
     symbol_str = _format_symbol(inst, venue)
-    venue_name = str(venue or "OKX").upper()
+    venue_name = str(venue or "gate").upper()
 
     order_mode = "市价单" if str(os.getenv("ASTRA_ORDER_MODE", "limit")).strip().lower() == "market" else "限价单"
     active_model = str(os.getenv("LLM_MODEL", "")).strip()
@@ -162,7 +172,7 @@ def notify_trade_open(
     title_venue = f"[{venue_name}] " if venue_name != "OKX" else ""
     return _publish(
         "trade.opened",
-        f"【实盘开仓提醒】{title_venue}{inst} {direction_label}",
+        f"【实盘开仓提醒】{title_venue}{symbol_str} {direction_label}",
         message,
         {
             "instrument": inst,
@@ -196,12 +206,12 @@ def notify_trade_close(
     entry_px: float | None = None,
     fee: float | None = None,
     net_pnl: float | None = None,
-    venue: str = "okx",
+    venue: str = "gate",
     is_partial: bool = False,
     **kwargs: Any,
 ) -> bool:
     """Triggered upon position exit, profit lock, stop loss, or partial scale-out."""
-    venue_name = str(venue or "OKX").upper()
+    venue_name = str(venue or "gate").upper()
     symbol_str = _format_symbol(inst, venue)
     is_partial_exit = is_partial or "分批" in stage or "首批" in stage
 
@@ -261,7 +271,7 @@ def notify_trade_close(
     title_venue = f"[{venue_name}] " if venue_name != "OKX" else ""
     return _publish(
         "trade.closed",
-        f"{status_tag} {title_venue}{inst} 盈亏: {effective_net:+.2f} U",
+        f"{status_tag} {title_venue}{symbol_str} 盈亏: {effective_net:+.2f} U",
         message,
         {
             "instrument": inst,
@@ -285,13 +295,13 @@ def notify_sl_updated(
     new_sl: float,
     reason: str = "浮盈达标，启动保本移损锁死胜率",
     *,
-    venue: str = "okx",
+    venue: str = "gate",
     cur_px: float | None = None,
     profit_pct: float | None = None,
     **kwargs: Any,
 ) -> bool:
     """Triggered when SL is moved to Breakeven or trailed higher."""
-    venue_name = str(venue or "OKX").upper()
+    venue_name = str(venue or "gate").upper()
     symbol_str = _format_symbol(inst, venue)
     side_label = "多单" if ("多" in side or "long" in str(side).lower()) else "空单"
 
@@ -314,7 +324,7 @@ def notify_sl_updated(
     title_venue = f"[{venue_name}] " if venue_name != "OKX" else ""
     return _publish(
         "trade.sl_updated",
-        f"【保本锁利移损】{title_venue}{inst}",
+        f"【保本锁利移损】{title_venue}{symbol_str}",
         message,
         {"instrument": inst, "venue": venue, "side": side, "old_sl": old_sl, "new_sl": new_sl},
         priority=85,

@@ -135,8 +135,8 @@ def generate_daily_briefing_and_backup():
     if positions:
         lines.append(f"📦 当前在管持仓 ({len(positions)} 笔)：")
         for p in positions[:4]:
-            p_name = p.get("name") or p.get("instId", "").split("-")[0]
-            p_venue = str(p.get("venue") or "okx").upper()
+            p_name = p.get("name") or (p.get("instId", "").replace("-", "_").split("_")[0])
+            p_venue = str(p.get("venue") or "gate").upper()
             p_side = "🟢多" if ("long" in str(p.get("side", "")).lower()) else "🔴空"
             p_upl = float(p.get("upl", 0.0) or 0.0)
             p_roi = float(p.get("uplRatio", 0.0) or p.get("roi_pct", 0.0) or 0.0)
@@ -146,7 +146,7 @@ def generate_daily_briefing_and_backup():
             lines.append(f"  • ... 另有 {len(positions) - 4} 笔持仓监控中")
 
     lines.append(f"• 市场舆情环境：{macro_env}")
-    lines.append("• 策略状态：OKX 原生受保护撮合已就绪，多周期趋势共振滤网与黑天鹅熔断哨兵全天候巡检中。")
+    lines.append("• 策略状态：Gate 实盘撮合与云端止盈止损保护已就绪，多周期趋势共振滤网与黑天鹅熔断哨兵全天候巡检中。")
 
     briefing_text = "\n".join(lines)
 

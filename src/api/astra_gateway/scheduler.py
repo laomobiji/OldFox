@@ -36,6 +36,8 @@ JOBS = (
     JobSpec("trader", "ai_factor_trader.py", 15 * 60, 1260),
     # 子账户跟单：每分钟同步主账户持仓，只做交易所读写与风控定仓，不调用 AI
     JobSpec("copy_trader", "copy_trader.py", 60, 90, offset_seconds=15),
+    # 子账户交易台账：定期按交易所平仓历史对账，补齐手动/历史成交与手续费、资金费等字段
+    JobSpec("ledger_sync", "sync_full_ledger.py", 5 * 60, 120, offset_seconds=40),
     # 限价单成交后快速补建主账户追踪器：把成交→建档窗口从 15 分钟缩到约 1 分钟
     JobSpec("tracker_adopt", "tracker_adopt.py", 60, 90, offset_seconds=45),
     JobSpec("protection_watchdog", "protection_watchdog.py", 30, 25),
@@ -102,11 +104,15 @@ def trader_targets(job_name: str | None = None) -> list[tuple[str, dict[str, str
         if not overrides:
             continue
         label = str(account.get("name") or account_id)
-        account_targets.append((label, {
+        env = {
             "ASTRA_ACCOUNT_ID": account_id,
             "ASTRA_DATA_DIR": str(account_data_dir(account_id)),
             "ASTRA_EDITION": str(overrides["venue"]).upper(),
-        }))
+        }
+        if job_name == "ledger_sync":
+            # 子账户台账对账只补历史，不重复推送平仓通知（平仓通知由主账户链路负责）
+            env["ASTRA_LEDGER_SYNC_SILENT"] = "1"
+        account_targets.append((label, env))
     if job_name in MAIN_ONLY_JOBS:
         return main_targets
     if job_name in SUBACCOUNT_ONLY_JOBS:
@@ -118,6 +124,7 @@ def trader_targets(job_name: str | None = None) -> list[tuple[str, dict[str, str
 ACCOUNT_FANOUT_JOBS = frozenset({
     "trader",
     "copy_trader",
+    "ledger_sync",
     "protection_watchdog",
     "event_sentinel",
     "self_improvement",
@@ -125,7 +132,7 @@ ACCOUNT_FANOUT_JOBS = frozenset({
 #: 仅主账户运行的账户级作业：子账户跟单主账户，不再独立跑 AI 决策/复盘。
 MAIN_ONLY_JOBS = frozenset({"trader", "event_sentinel", "self_improvement"})
 #: 仅注册子账户运行的账户级作业。
-SUBACCOUNT_ONLY_JOBS = frozenset({"copy_trader"})
+SUBACCOUNT_ONLY_JOBS = frozenset({"copy_trader", "ledger_sync"})
 #: 资源/额度敏感的账户级作业，按账户顺序执行而不是并发，避免因子/记忆/LLM 叠加。
 SEQUENTIAL_FANOUT_JOBS = frozenset({"self_improvement"})
 

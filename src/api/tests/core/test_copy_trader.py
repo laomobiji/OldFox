@@ -221,6 +221,48 @@ class SchedulerTargetTests(unittest.TestCase):
             watchdog_targets = S.trader_targets("protection_watchdog")
             self.assertEqual([label for label, _ in watchdog_targets], ["main", "测试子账户"])
 
+    def test_ledger_sync_runs_for_subaccounts_only_and_silently(self):
+        from astra_gateway import scheduler as S
+
+        with mock.patch("astra_backend.trading_accounts.list_accounts", return_value=self._fake_account()), \
+             mock.patch("astra_backend.trading_accounts.is_auto_trading", return_value=True), \
+             mock.patch("astra_backend.trading_accounts.runtime_overrides", return_value={"venue": "gate"}), \
+             mock.patch("astra_backend.trading_accounts.account_data_dir", return_value=Path("/tmp/acc_test")):
+            targets = S.trader_targets("ledger_sync")
+            self.assertEqual([label for label, _ in targets], ["测试子账户"])
+            self.assertEqual(targets[0][1]["ASTRA_LEDGER_SYNC_SILENT"], "1")
+            self.assertIn("ledger_sync", S.ACCOUNT_FANOUT_JOBS)
+
+
+class LedgerAccuracyTests(unittest.TestCase):
+    def test_gate_close_row_maps_fee_funding_open_px_and_lever(self):
+        row = {
+            "instId": "ZEC_USDT", "direction": "long", "closeAvgPx": "853.0", "openAvgPx": "871.78",
+            "realizedPnl": "-18.069", "uTime": "1798654653000",
+            "_raw": {"pnl_fee": "-0.7934", "pnl_fund": "0.0123", "pnl_pnl": "-17.288", "leverage": "7"},
+        }
+        info = CT._close_info_from_row(row, {}, "2026-12-30 02:17:33")
+        self.assertTrue(info["from_history"])
+        self.assertEqual(info["open_px"], 871.78)
+        self.assertEqual(info["fee"], -0.7934)
+        self.assertEqual(info["funding_fee"], 0.0123)
+        self.assertEqual(info["gross_pnl"], -17.288)
+        self.assertEqual(info["lever"], 7.0)
+
+    def test_ledger_diff_keeps_rows_written_by_concurrent_sync(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        account_dir = Path(tmp.name)
+        ledger_file = account_dir / "trading_ledger.json"
+        ledger_file.write_text(json.dumps([
+            {"id": "from_sync", "status": "closed", "inst": "ETH", "net_pnl": 1.0},
+        ], ensure_ascii=False), encoding="utf-8")
+        before: list[dict] = []
+        after = [{"id": "copy_gate_ZEC_多_1", "status": "closed", "inst": "ZEC", "net_pnl": -2.0}]
+        CT._write_ledger_diff(ledger_file, account_dir, before, after)
+        merged = json.loads(ledger_file.read_text(encoding="utf-8"))
+        self.assertEqual({row["id"] for row in merged}, {"from_sync", "copy_gate_ZEC_多_1"})
+
 
 if __name__ == "__main__":
     unittest.main()

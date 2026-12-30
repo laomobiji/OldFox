@@ -234,8 +234,8 @@ class BriefingTests(unittest.TestCase):
         text = self._briefing()
         self.assertIn("当前在管持仓 (2 笔)", text)
         self.assertIn("🟢多 BTC (BINANCE) | 浮盈 +3.50 U (+1.2%) | 止损 60000", text)
-        # 无 venue ⇒ 默认 OKX；无止损 ⇒ "--"
-        self.assertIn("🔴空 ETH (OKX) | 浮盈 -1.00 U (-0.5%) | 止损 --", text)
+        # 无 venue ⇒ 默认 GATE；无止损 ⇒ "--"
+        self.assertIn("🔴空 ETH (GATE) | 浮盈 -1.00 U (-0.5%) | 止损 --", text)
 
     def test_more_than_four_positions_are_summarized(self):
         self._write("dashboard_last_good.json", json.dumps({
@@ -255,7 +255,7 @@ class BriefingTests(unittest.TestCase):
             "positions": [{"instId": "SOL-USDT-SWAP", "side": "long", "upl": 0}],
         }))
         self._write_ledger([])
-        self.assertIn("SOL (OKX)", self._briefing())
+        self.assertIn("SOL (GATE)", self._briefing())
 
     # ── 渲染契约 ────────────────────────────────────────────────────────
     def test_date_line_uses_beijing_clock(self):

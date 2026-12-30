@@ -9,8 +9,8 @@
 
 1. **通知绝不阻断交易主流程**：`_publish` 吞掉一切异常并返回 `False` ——
    网关挂了不能让一次平仓记录丢失。
-2. **标的格式化按 OKX 约定输出**（`BTC-USDT-SWAP`）：OKX-only 迁移后系统只剩
-   OKX 一个场所，`_format_symbol` 不再按场所分派（币安/Gate 约定已随其适配器删除）。
+2. **标的格式化按执行场所约定输出**：默认 Gate 写法（`BTC _USDT`），`venue="okx"`
+   时才输出 `BTC-USDT-SWAP`，避免推送文案继续显示已下线的 OKX 格式。
 3. **平仓状态标签四态互斥且顺序敏感**：分批止盈 → 保本 → 盈利 → 风控止损，
    `is_partial_exit` 与 `is_be` 的判定**先于** `is_win`（否则 +0.01 U 会被报成"盈利落袋"）。
 """
@@ -86,41 +86,32 @@ class PublishHelperTests(_NotifierSandbox, unittest.TestCase):
 
 # ───────────────────── 标的格式化 ─────────────────────
 class FormatSymbolTests(unittest.TestCase):
-    def test_an_okx_id_stays_okx_shaped(self):
-        self.assertEqual(qn._format_symbol("BTC-USDT-SWAP"), "BTC-USDT-SWAP")
+    def test_an_okx_id_is_rendered_in_the_gate_form_by_default(self):
+        self.assertEqual(qn._format_symbol("BTC-USDT-SWAP"), "BTC_USDT")
+        self.assertEqual(qn._format_symbol("BTC-USDT-SWAP", "gate"), "BTC_USDT")
+
+    def test_an_okx_venue_keeps_the_okx_shape(self):
+        self.assertEqual(qn._format_symbol("ETH", "okx"), "ETH-USDT-SWAP")
+        self.assertEqual(qn._format_symbol("ETH-USDT-SWAP", "okx"), "ETH-USDT-SWAP")
 
     def test_a_bare_symbol_is_normalised(self):
-        for raw in ("BTC", "BTCUSDT"):
+        for raw in ("BTC", "BTCUSDT", "BTC_USDT", "btc-usdt-swap"):
             with self.subTest(raw=raw):
-                self.assertEqual(qn._format_symbol(raw), "BTC-USDT-SWAP")
+                self.assertEqual(qn._format_symbol(raw), "BTC_USDT")
 
-    def test_a_lowercase_swap_id_is_not_cleaned_at_all(self):
-        # ⚠️ 实测行为（本刀仅记录，**未改**）：第 27 行的四次 `.replace(...)` 都是
-        #   **大小写敏感**的，而 `.upper()` 在**它们之后**才执行 ⇒ 小写输入一路不被清洗，
-        #   最后被当成"币种名"再套一层后缀：
-        #     `"btc-usdt-swap"` → `"btc-usdt-swap"` → upper → `"BTC-USDT-SWAP"`
-        #     → `f"{clean}-USDT-SWAP"` ⇒ `"BTC-USDT-SWAP-USDT-SWAP"`
-        #   调用方若传小写（REST 响应里 instId 常见小写形态）就会得到双后缀。
-        self.assertEqual(qn._format_symbol("btc-usdt-swap"), "BTC-USDT-SWAP-USDT-SWAP")
-
-    def test_the_underscore_form_keeps_a_residual_underscore(self):
-        # ⚠️ 同族缺陷（与 `sync_full_ledger._other_venue_live_positions:570` 一字不差）：
-        #   `.replace("USDT","").replace("_USDT","")` —— 前一步已摘掉 `USDT`，
-        #   后一步的 `_USDT` 再也匹配不上 ⇒ `"BTC_USDT"` → `"BTC_"`。
-        self.assertEqual(qn._format_symbol("BTC_USDT"), "BTC_-USDT-SWAP")
-
-    def test_an_uppercase_swap_id_is_cleaned_correctly(self):
-        # 对照：大写输入正常（说明缺陷只在大小写/下划线两种形态上）
-        self.assertEqual(qn._format_symbol("BTC-USDT-SWAP"), "BTC-USDT-SWAP")
+    def test_aliases_with_either_venue_separator_clean_up_correctly(self):
+        for raw in ("BTC-USDT-SWAP", "BTC-USDT", "BTC_USDT"):
+            with self.subTest(raw=raw):
+                self.assertEqual(qn._format_symbol(raw), "BTC_USDT")
 
     def test_an_empty_symbol_returns_the_unknown_placeholder(self):
-        # ★ 第 25/26 行
         for raw in ("", None, "   "):
             with self.subTest(raw=raw):
-                self.assertEqual(qn._format_symbol(raw), "UNKNOWN-SWAP")
+                self.assertEqual(qn._format_symbol(raw), "UNKNOWN_USDT")
+        self.assertEqual(qn._format_symbol("", "okx"), "UNKNOWN-SWAP")
 
-    def test_the_default_venue_is_okx(self):
-        self.assertTrue(qn._format_symbol("BTC", "").endswith("-USDT-SWAP"))
+    def test_the_default_venue_is_gate(self):
+        self.assertTrue(qn._format_symbol("BTC", "").endswith("_USDT"))
 
 
 class SendQqMessageTests(_NotifierSandbox, unittest.TestCase):
@@ -144,7 +135,7 @@ class TradeOpenTests(_NotifierSandbox, unittest.TestCase):
         self.assertTrue(self._open())
         self.assertEqual(self.call["event_type"], "trade.opened")
         self.assertIn("多单 BUY", self.call["message"])
-        self.assertIn("BTC-USDT-SWAP", self.call["message"])
+        self.assertIn("BTC_USDT", self.call["message"])
 
     def test_a_short_side_is_detected_from_the_english_spelling(self):
         self._open(side="SELL_SHORT")
@@ -153,7 +144,7 @@ class TradeOpenTests(_NotifierSandbox, unittest.TestCase):
     def test_the_venue_name_is_upper_cased_in_the_header(self):
         self._open(venue="binance")
         self.assertIn("执行交易所：BINANCE", self.call["message"])
-        self.assertIn("BTC-USDT-SWAP", self.call["message"])
+        self.assertIn("BTC_USDT", self.call["message"])
 
     def test_a_policy_version_suppresses_the_strategy_line(self):
         self._open(policy_version="v7.9.2")

@@ -405,6 +405,16 @@ from scripts.ledger.holdings import (
 
 
 def build_lifecycle_ledger():
+    """读-改-写整段持锁：防止与 copy_trader 等并发写者互相覆盖丢更新。"""
+    try:
+        from astra_backend.file_locks import file_lock
+    except Exception:  # noqa: BLE001
+        return _build_lifecycle_ledger_locked()
+    with file_lock(LEDGER_JSON_FILE):
+        return _build_lifecycle_ledger_locked()
+
+
+def _build_lifecycle_ledger_locked():
     reset_time = "1970-01-01 00:00:00"
     acc = {}
     if os.path.exists(INITIAL_STATE_FILE):
@@ -645,9 +655,10 @@ def build_lifecycle_ledger():
     except Exception as _bf_exc:
         print(f"[sync_full_ledger] 生命周期回填跳过（不影响台账落盘）: {_bf_exc}")
 
-    notify_newly_closed_trades(
-        existing_closed_ids=existing_closed_ids,
-        trades_lifecycle=trades_lifecycle    )
+    if os.environ.get("ASTRA_LEDGER_SYNC_SILENT") != "1":
+        notify_newly_closed_trades(
+            existing_closed_ids=existing_closed_ids,
+            trades_lifecycle=trades_lifecycle    )
 
     # trades_lifecycle 现含「OKX 平仓 + OKX 活动持仓」，输出必须分开报。
     _okx_closed_n = sum(1 for t in trades_lifecycle if t.get("status") != "holding")

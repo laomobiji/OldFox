@@ -49,6 +49,22 @@ class MergeLifecycleTradesTest(unittest.TestCase):
         merged = merge_lifecycle_trades(old_trades=old, trades_lifecycle=new)
         self.assertEqual(set(merged), {"local_1", "pos_hist_NEW"})
 
+    def test_copy_trader_closed_row_yields_to_exchange_history_row(self):
+        old = [{"id": "holding_gate_ZEC_多", "venue": "gate", "inst": "ZEC", "side": "多",
+                "status": "closed", "copy_trade": True, "strategy": "跟单主账户",
+                "exit_reason": "跟单平仓（主账户已无持仓）",
+                "open_time": "2026-12-30 00:25:30", "close_time": "2026-12-30 02:17:33"}]
+        new = [{"id": "pos_hist_ZEC_USDT_1_ZEC_0", "venue": "gate", "inst": "ZEC", "side": "多",
+                "status": "closed", "strategy": "🌊 顺势做多", "strategy_tag_source": "direction_default",
+                "exit_reason": "🎯 止盈推定（未匹配平仓单）",
+                "open_time": "2026-12-30 00:25:30", "close_time": "2026-12-30 02:17:41"}]
+        merged = merge_lifecycle_trades(old_trades=old, trades_lifecycle=new)
+        self.assertEqual(list(merged), ["pos_hist_ZEC_USDT_1_ZEC_0"])
+        row = merged["pos_hist_ZEC_USDT_1_ZEC_0"]
+        self.assertTrue(row["copy_trade"])
+        self.assertEqual(row["strategy"], "跟单主账户")
+        self.assertEqual(row["exit_reason"], "跟单平仓（主账户已无持仓）")
+
 
 if __name__ == "__main__":
     unittest.main()

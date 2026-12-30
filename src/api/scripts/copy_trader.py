@@ -341,16 +341,36 @@ def _close_info_from_row(row: dict[str, Any] | None, pre_pos: dict[str, Any], fa
     if row:
         raw = row.get("_raw") if isinstance(row.get("_raw"), dict) else {}
         close_px = _safe_float(row.get("closeAvgPx") or row.get("avgClosePx") or row.get("closePx")) or mark_px
+        open_px = _safe_float(row.get("openAvgPx") or row.get("avgOpenPx"))
         net_pnl = _safe_float(row.get("realizedPnl") if row.get("realizedPnl") is not None else row.get("pnl"))
-        fee = _safe_float(raw.get("fee") if raw.get("fee") is not None else row.get("fee"))
+        # Gate position_close：pnl = pnl_pnl + pnl_fee + pnl_fund，手续费/资金费分别在 pnl_fee / pnl_fund
+        raw_fee = raw.get("pnl_fee") if raw.get("pnl_fee") is not None else raw.get("fee")
+        fee = _safe_float(raw_fee if raw_fee is not None else row.get("fee"))
+        raw_fund = raw.get("pnl_fund") if raw.get("pnl_fund") is not None else raw.get("fundingFee")
+        funding_fee = _safe_float(raw_fund if raw_fund is not None else row.get("fundingFee"))
+        raw_gross = raw.get("pnl_pnl")
+        gross = _safe_float(raw_gross) if raw_gross is not None else (net_pnl - fee - funding_fee)
+        lever = _safe_float(raw.get("leverage") or raw.get("lever"))
         close_time = _ms_to_bj(row.get("uTime") or row.get("closeTime")) or fallback_close_time
-        gross = net_pnl - fee if fee else net_pnl
-        return {"close_px": close_px, "net_pnl": net_pnl, "gross_pnl": gross, "fee": fee, "close_time": close_time, "from_history": True}
+        return {
+            "close_px": close_px,
+            "open_px": open_px,
+            "net_pnl": net_pnl,
+            "gross_pnl": gross,
+            "fee": fee,
+            "funding_fee": funding_fee,
+            "lever": lever,
+            "close_time": close_time,
+            "from_history": True,
+        }
     return {
         "close_px": mark_px,
+        "open_px": 0.0,
         "net_pnl": _safe_float(pre_pos.get("upl") or pre_pos.get("unrealizedPnl")),
         "gross_pnl": _safe_float(pre_pos.get("upl") or pre_pos.get("unrealizedPnl")),
         "fee": 0.0,
+        "funding_fee": 0.0,
+        "lever": 0.0,
         "close_time": fallback_close_time,
         "from_history": False,
     }
@@ -377,20 +397,46 @@ def _record_closed_trade(
     open_time = str((tracker or {}).get("entryTime") or (existing or {}).get("open_time") or "")
     if not open_time:
         open_time = _ms_to_bj((pre_pos or {}).get("openTime")) or _bj_text(now)
-    open_px = _safe_float((tracker or {}).get("entryPx")) or _safe_float(pre_pos.get("avgPx")) or default_entry_px
+    # 交易所平仓历史里的开仓均价最权威；其次追踪器/持仓行/平仓前快照
+    open_px = (
+        _safe_float(close_info.get("open_px"))
+        or _safe_float((tracker or {}).get("entryPx"))
+        or _safe_float((existing or {}).get("open_px"))
+        or _safe_float(pre_pos.get("avgPx"))
+        or default_entry_px
+    )
     size = _safe_float(pre_pos.get("size")) or _safe_float((tracker or {}).get("currentSz")) or _safe_float((existing or {}).get("sz")) or default_size
-    lever = _safe_float(pre_pos.get("lever") or pre_pos.get("leverage")) or _safe_float((tracker or {}).get("lever")) or default_lever or 0.0
+    existing_lever = _safe_float(str((existing or {}).get("lever") or "").rstrip("xX"))
+    lever = (
+        _safe_float(pre_pos.get("lever") or pre_pos.get("leverage"))
+        or _safe_float((tracker or {}).get("lever"))
+        or _safe_float(close_info.get("lever"))
+        or existing_lever
+        or default_lever
+        or 0.0
+    )
     margin = _safe_float(pre_pos.get("margin")) or _safe_float((existing or {}).get("margin"))
     ct_val = _safe_float((tracker or {}).get("ct_val"))
     if margin <= 0 and size > 0 and open_px > 0 and lever > 0:
         margin = (size * open_px * (ct_val if ct_val > 0 else 1.0)) / lever
     net_pnl = _safe_float(close_info.get("net_pnl"))
     fee = _safe_float(close_info.get("fee"))
+    funding_fee = _safe_float(close_info.get("funding_fee"))
+    # 平仓行必须唯一 id：旧实现沿用 holding_gate_* 持仓行 id，反复开平同一标的后
+    # 多笔已平仓行撞键（前端列表 key 冲突、合并去重误判）
+    close_ts = int(now.timestamp())
+    row_id = f"copy_gate_{base}_{side_cn}_{close_ts}"
+    used_ids = {str(item.get("id")) for item in ledger if isinstance(item, dict)}
+    suffix = 1
+    while row_id in used_ids:
+        suffix += 1
+        row_id = f"copy_gate_{base}_{side_cn}_{close_ts}_{suffix}"
     record = {
-        "id": (existing or {}).get("id") or f"copy_gate_{base}_{side_cn}_{int(now.timestamp())}",
+        "id": row_id,
         "inst": base,
         "side": side_cn,
         "venue": getattr(env, "venue", None) or "gate",
+        "account_mode": "DEMO" if getattr(env, "simulated", False) else str(getattr(env, "mode", None) or "live").upper(),
         "environment": getattr(env, "mode", None) or "live",
         "margin": round(margin, 4),
         "sz": size,
@@ -405,9 +451,10 @@ def _record_closed_trade(
         "fee": round(fee, 4),
         "open_fee": round(fee / 2.0, 4) if fee else 0.0,
         "close_fee": round(fee / 2.0, 4) if fee else 0.0,
+        "funding_fee": round(funding_fee, 4),
         "roi_pct": round(net_pnl / margin * 100.0, 2) if margin > 0 else 0.0,
         "status": "closed",
-        "strategy": str((tracker or {}).get("strategy_tag") or "跟单主账户"),
+        "strategy": str((tracker or {}).get("strategy_tag") or (existing or {}).get("strategy") or "跟单主账户"),
         "exit_reason": exit_reason,
         "duration": _duration_text(open_time, close_info.get("close_time") or _bj_text(now)),
         "copy_trade": True,
@@ -683,6 +730,22 @@ def _write_sync_status(account_dir: Path, env: Any) -> None:
     _write_json(account_dir / "ledger_sync_status.json", payload)
 
 
+def _write_ledger_diff(ledger_file: Path, account_dir: Path, before: list[dict[str, Any]], after: list[dict[str, Any]]) -> None:
+    """锁内读盘合并：只把本轮相对快照的新增/修改/删除叠加到最新台账，避免多进程互相覆盖。"""
+    fresh = _load_ledger(account_dir)
+    fresh_by_id: dict[str, dict[str, Any]] = {
+        str(row.get("id")): row for row in fresh if isinstance(row, dict) and row.get("id")
+    }
+    before_by_id = {str(row.get("id")): row for row in before if isinstance(row, dict) and row.get("id")}
+    after_by_id = {str(row.get("id")): row for row in after if isinstance(row, dict) and row.get("id")}
+    for rid in set(before_by_id) - set(after_by_id):
+        fresh_by_id.pop(rid, None)
+    for rid, row in after_by_id.items():
+        if before_by_id.get(rid) != row:
+            fresh_by_id[rid] = row
+    _write_json(ledger_file, list(fresh_by_id.values()))
+
+
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
@@ -723,12 +786,16 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
     if not isinstance(state.get("positions"), dict):
         state["positions"] = {}
     ledger = _load_ledger(account_dir)
+    ledger_before = [dict(item) for item in ledger if isinstance(item, dict)]
     equity, available = _balances()
 
     actions: list[dict[str, Any]] = []
     trackers_changed = False
     state_changed = False
     ledger_changed = False
+    # 本轮已平仓但交易所平仓历史尚未落库（Gate position_close 有数秒延迟）的仓位：
+    # 留待后续周期对账补齐，禁止用浮盈/0 费用凑一条假平仓行
+    deferred_stale: set[tuple[str, str]] = set()
 
     def mark_state(uid: str, **payload: Any) -> None:
         nonlocal state_changed
@@ -756,27 +823,34 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
             int(close_now.timestamp() * 1000),
         )
         close_info = _close_info_from_row(row, pos, _bj_text(close_now))
-        _record_closed_trade(
-            ledger,
-            inst=inst,
-            side=side,
-            tracker=tracker,
-            pre_pos=pos,
-            close_info=close_info,
-            now=close_now,
-            env=env,
-            exit_reason="跟单平仓（主账户已无持仓）",
-        )
-        ledger_changed = True
+        if close_info.get("from_history"):
+            _record_closed_trade(
+                ledger,
+                inst=inst,
+                side=side,
+                tracker=tracker,
+                pre_pos=pos,
+                close_info=close_info,
+                now=close_now,
+                env=env,
+                exit_reason="跟单平仓（主账户已无持仓）",
+            )
+            ledger_changed = True
+            actions.append({
+                "action": "closed", "inst": inst, "side": side, "size": pos.get("size"),
+                "close_px": close_info.get("close_px"), "net_pnl": close_info.get("net_pnl"),
+            })
+        else:
+            deferred_stale.add((_norm_inst(inst), side))
+            actions.append({
+                "action": "closed_pending_reconcile", "inst": inst, "side": side, "size": pos.get("size"),
+                "reason": "平仓历史尚未落库，下轮对账补齐",
+            })
         _remove_tracker(trackers, inst, side)
         trackers_changed = True
         copy_uid = str((tracker or {}).get("copy_main_uid") or "").strip()
         if copy_uid:
             mark_state(copy_uid, status="closed", inst=inst, side=side, closed_at=_bj_text(close_now), reason="main_closed")
-        actions.append({
-            "action": "closed", "inst": inst, "side": side, "size": pos.get("size"),
-            "close_px": close_info.get("close_px"), "net_pnl": close_info.get("net_pnl"),
-        })
 
     # 2) 主/子都有仓位：同步追踪器（镜像主账户止损/止盈变化），并标记状态
     for (inst, side), pos in list(sub_positions.items()):
@@ -833,6 +907,8 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
                 exit_reason="跟单仓位已离场",
             )
             ledger_changed = True
+        else:
+            deferred_stale.add((_norm_inst(inst), side))
         _remove_tracker(trackers, inst, side)
         trackers_changed = True
         mark_state(uid, status="closed", inst=inst, side=side, closed_at=_bj_text(_now_bj(now)), reason="sub_position_gone")
@@ -1078,6 +1154,10 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
     for row, side in stale_rows:
         base = str(row.get("inst") or "").upper()
         inst = f"{base}_USDT"
+        if (_norm_inst(inst), side) in deferred_stale:
+            # 本轮刚平仓且平仓历史尚未落库：下轮再对账，避免写入假盈亏
+            actions.append({"action": "reconcile_deferred", "inst": base, "side": side})
+            continue
         if dry_run:
             actions.append({"action": "reconcile_stale", "inst": base, "side": side})
             continue
@@ -1093,7 +1173,7 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
             ledger,
             inst=inst,
             side=side,
-            tracker=None,
+            tracker=tracker,
             pre_pos={},
             close_info=close_info,
             now=close_now,
@@ -1133,7 +1213,17 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
         if state_changed:
             _write_json(state_path, state)
         if ledger_changed:
-            _write_json(_ledger_path(account_dir), ledger)
+            # 台账写入前在锁内重新读盘并只叠加本轮差异：避免覆盖 ledger_sync 等其他进程刚写入的对账结果
+            ledger_file = _ledger_path(account_dir)
+            try:
+                from astra_backend.file_locks import file_lock
+            except Exception:  # noqa: BLE001
+                file_lock = None
+            if file_lock is not None:
+                with file_lock(ledger_file):
+                    _write_ledger_diff(ledger_file, account_dir, ledger_before, ledger)
+            else:
+                _write_ledger_diff(ledger_file, account_dir, ledger_before, ledger)
         _write_sync_status(account_dir, env)
 
     summary = {

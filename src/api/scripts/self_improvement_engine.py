@@ -413,7 +413,7 @@ def load_closed_trades(start_time_override: str | None = None):
                         continue
 
                     # 严格过滤非本版本交易所的残留订单（例如从 OKX/Binance 版迁移来的历史行）
-                    venue = str(t.get("venue") or t.get("exchange") or current_venue or "okx").lower()
+                    venue = str(t.get("venue") or t.get("exchange") or current_venue or "gate").lower()
                     if current_venue and venue != current_venue:
                         continue
                     
@@ -621,7 +621,7 @@ def compose_evolution_prompts(closed_trades: List[Dict[str, Any]], existing_memo
 
     v_counts: Dict[str, int] = {}
     for t in closed_trades:
-        v = str(t.get("venue") or "okx").upper()
+        v = str(t.get("venue") or "gate").upper()
         v_counts[v] = v_counts.get(v, 0) + 1
     v_summary = ", ".join(f"{v}: {c}笔" for v, c in sorted(v_counts.items())) if v_counts else "无"
 
