@@ -51,6 +51,15 @@ except Exception:
         LIMIT_ORDER_TTL_MINUTES = 60
         LIMIT_ORDER_DRIFT_ATR = 0.8
 
+try:
+    from scripts.trader.protection_ownership import is_manual_pending_order
+except Exception:
+    try:
+        from trader.protection_ownership import is_manual_pending_order
+    except Exception:
+        def is_manual_pending_order(_row):
+            return False
+
 
 def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
                               *,
@@ -83,6 +92,8 @@ def clean_stale_open_orders(keep_ord_ids: Optional[set] = None,
         created_at = int(order.get("cTime", now_ts) or now_ts)
         if state not in {"live", "partially_filled"} or not order_id or now_ts - created_at <= STALE_MS:
             continue
+        if is_manual_pending_order(order):
+            continue  # 手动止盈/止损挂单永不清除
         try:
             okx_rest.cancel_order(inst_id, order_id)
         except Exception as exc:
@@ -174,6 +185,10 @@ def reconcile_pending_orders(trackers: Dict[str, Any] = None, now_ms: int = None
         side = str(order.get("side") or "").lower()
         state = str(order.get("state", "live")).lower()
         if state not in {"live", "partially_filled"} or not inst_id:
+            continue
+        if is_manual_pending_order(order):
+            print(f"[挂单对账] 保留手动止盈/止损挂单 instId={inst_id} ordId={ord_id} side={side}")
+            kept.add(ord_id)
             continue
         pos_side = _order_pos_side(side)
         tracker_key = f"{inst_id}_{pos_side}"
@@ -288,8 +303,7 @@ def cancel_expired_or_drifted_limit_orders(
         side = str(order.get("side") or "").lower()
         state = str(order.get("state", "live")).lower()
         ord_type = str(order.get("ordType", "limit") or "limit").lower()
-        reduce_only = str(order.get("reduceOnly", "false")).lower() in {"true", "1", "yes"}
-        if not inst_id or not ord_id or reduce_only:
+        if not inst_id or not ord_id or is_manual_pending_order(order):
             continue
         if state not in {"live", "partially_filled"}:
             continue

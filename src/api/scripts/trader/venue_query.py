@@ -128,9 +128,17 @@ def close_position_confirmed(inst_id: str, pos_side: str, before_size: float, ve
         return False, (f"{target_venue.upper()} 场所非当前专版({active_venue.upper()})，跳过平仓确认"
                        f"（只读容错）")
 
-    # Pre-cancel any conflicting pending/reduce-only orders for this instrument to release available size
+    # Pre-cancel any conflicting pending entry orders for this instrument to release available size.
+    # 手动止盈/止损挂单（只减仓或 App 手动单）绝不撤销。
+    try:
+        from scripts.trader.protection_ownership import is_manual_pending_order
+    except Exception:
+        def is_manual_pending_order(_row):
+            return False
     try:
         for o in okx_rest.pending_orders(inst_id):
+            if is_manual_pending_order(o):
+                continue
             o_side = str(o.get("posSide", "net")).lower()
             if o_side in (pos_side.lower(), "net"):
                 o_id = str(o.get("ordId") or "")

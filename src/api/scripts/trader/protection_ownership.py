@@ -44,6 +44,27 @@ def is_manual_leg(row: Any, *, role: str | None = None) -> bool:
     return False
 
 
+def is_manual_pending_order(row: Any) -> bool:
+    """普通委托层面的手动保护单：止盈/止损/平仓类（reduceOnly）或 App 手动单，自动化不得撤。
+
+    只减仓的普通限价单在本系统里只可能是用户手动挂的止盈/止损（系统自己的止盈止损
+    走价格委托/保护腿，平仓走 IOC），因此一律不进入自动撤单清单。
+    """
+    if not isinstance(row, Mapping):
+        return False
+    for key in ("reduceOnly", "reduce_only", "is_reduce_only", "is_close", "close"):
+        value = row.get(key)
+        if isinstance(value, bool):
+            if value:
+                return True
+        elif str(value).strip().lower() in {"true", "1", "yes"}:
+            return True
+    text = str(row.get("clOrdId") or row.get("clientOrderId") or row.get("text") or "").strip().lower()
+    if text == "app":
+        return True
+    return False
+
+
 def leg_ids(row: Any) -> list[str]:
     if not isinstance(row, Mapping):
         return []

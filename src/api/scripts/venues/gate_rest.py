@@ -1235,7 +1235,11 @@ def close_position(
 
     if auto_cxl:
         try:
+            from scripts.trader.protection_ownership import is_manual_pending_order
             for ord_row in pending_orders(target, env=selected):
+                if is_manual_pending_order(ord_row):
+                    logger.info("Gate 手动止盈/止损挂单不平仓撤单: %s", ord_row.get("ordId"))
+                    continue
                 o_side = str(ord_row.get("posSide") or "net").lower()
                 if want_side in ("net", o_side):
                     adapter.cancel_order(target, str(ord_row.get("ordId")), env=selected)

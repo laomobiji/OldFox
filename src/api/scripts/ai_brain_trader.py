@@ -667,6 +667,19 @@ def fetch_pending_orders_list() -> Optional[List[Dict[str, Any]]]:
 def execute_brain_pending_cancels(pending_mgmt_list: List[Any]) -> List[Dict[str, Any]]:
     """通过直签 REST 执行 AI 决策的 CANCEL 撤单清单，返回逐笔执行结果。"""
     log: List[Dict[str, Any]] = []
+    if not pending_mgmt_list:
+        return log
+    # 手动止盈/止损挂单（只减仓或 App 手动单）不允许 AI 撤单；读不到挂单时 fail-closed 不撤
+    try:
+        from scripts.trader.protection_ownership import is_manual_pending_order
+        _manual_ids = {
+            str(o.get("ordId") or "")
+            for o in (okx_rest.pending_orders() or [])
+            if isinstance(o, dict) and is_manual_pending_order(o)
+        }
+    except Exception as exc:
+        print(f"[AI Brain Batch] ⚠️ 挂单归属校验失败，本轮跳过撤单: {exc}")
+        return log
     for p_order in pending_mgmt_list or []:
         if not isinstance(p_order, dict):
             continue
@@ -675,6 +688,9 @@ def execute_brain_pending_cancels(pending_mgmt_list: List[Any]) -> List[Dict[str
         raw_inst = str(p_order.get("instId", ""))
         p_inst_id = canonical_position_inst_id(raw_inst) or raw_inst
         p_reason = str(p_order.get("reason", "模型指示撤销该挂单"))
+        if p_ord_id and p_ord_id in _manual_ids:
+            print(f"[AI Brain Batch] 跳过手动止盈/止损挂单撤单: {p_inst_id} (ordId={p_ord_id})")
+            continue
         if p_act == "CANCEL" and p_ord_id and p_inst_id:
             try:
                 okx_rest.cancel_order(p_inst_id, p_ord_id)
