@@ -997,7 +997,7 @@ def pending_algo_orders(
             group["sl"].append(entry)
 
     out: list[dict[str, Any]] = []
-    for (contract, pos_side, covered, _parent), group in buckets.items():
+    for (contract, pos_side, covered, parent_order_id), group in buckets.items():
         sl_legs = sorted(group["sl"], key=lambda r: (r["cTime"], r["id"]))
         tp_legs = sorted(group["tp"], key=lambda r: (r["cTime"], r["id"]))
         close_side = "sell" if pos_side == "long" else "buy"
@@ -1033,6 +1033,8 @@ def pending_algo_orders(
                 "cTime": str(min(sl_row["cTime"], tp_row["cTime"])),
                 "venue": "gate",
             }
+            if parent_order_id:
+                oco_row["parentOrderId"] = parent_order_id
             if exp_candidates:
                 oco_row["expiration"] = min(exp_candidates)
             if exp_ts_candidates:
@@ -1060,6 +1062,8 @@ def pending_algo_orders(
                 "cTime": str(sl_row["cTime"]),
                 "venue": "gate",
             }
+            if parent_order_id:
+                sl_only_row["parentOrderId"] = parent_order_id
             if sl_row.get("expiration"):
                 sl_only_row["expiration"] = sl_row["expiration"]
             if sl_row.get("expireTime"):
@@ -1085,6 +1089,8 @@ def pending_algo_orders(
                 "cTime": str(tp_row["cTime"]),
                 "venue": "gate",
             }
+            if parent_order_id:
+                tp_only_row["parentOrderId"] = parent_order_id
             if tp_row.get("expiration"):
                 tp_only_row["expiration"] = tp_row["expiration"]
             if tp_row.get("expireTime"):

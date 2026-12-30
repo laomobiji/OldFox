@@ -117,17 +117,48 @@ def register_owned_leg_ids(ids: Iterable[Any]) -> None:
     _CACHE["ts"] = 0.0
 
 
-def adopt_existing_protection_legs(inst_id: str, pos_side: str | None = None) -> int:
-    """新建追踪器时把该标的当前在挂的保护腿登记为本系统所有（入场附带的保护单）。
+def _entry_order_ids(inst_id: str, pos_side: str | None = None, entry_plan: Mapping[str, Any] | None = None) -> set[str]:
+    """系统入场单 id 集合（开仓意图 + 当前入场计划），用于识别入场附带保护腿。"""
+    keys: set[str] = set()
+    if isinstance(entry_plan, Mapping):
+        for field in ("order_id", "ordId", "client_order_id", "clOrdId"):
+            value = str(entry_plan.get(field) or "").strip()
+            if value:
+                keys.add(value)
+    want_side = "buy" if str(pos_side or "").lower() == "long" else ("sell" if pos_side else "")
+    try:
+        intents = json.loads((_data_dir() / "open_order_intents.json").read_text(encoding="utf-8"))
+    except Exception:
+        intents = []
+    if isinstance(intents, list):
+        for intent in intents:
+            if not isinstance(intent, Mapping):
+                continue
+            if inst_id and str(intent.get("instId") or "") != inst_id:
+                continue
+            if want_side and str(intent.get("side") or "").lower() != want_side:
+                continue
+            plan = intent.get("entry_plan") if isinstance(intent.get("entry_plan"), Mapping) else {}
+            for field in ("order_id", "client_order_id"):
+                value = str(plan.get(field) or intent.get(field) or "").strip()
+                if value:
+                    keys.add(value)
+    return keys
 
-    仅在系统为「自己开的仓」建档时调用，因此此刻该持仓方向上的保护腿都属于系统；
-    之后若用户再手动加挂，因不在登记表且无系统标签，仍按手动单只读保护。
+
+def adopt_existing_protection_legs(inst_id: str, pos_side: str | None = None,
+                                   entry_plan: Mapping[str, Any] | None = None) -> int:
+    """新建追踪器时登记「系统自己的」在挂保护腿（入场附带的保护单）。
+
+    只登记有系统证据的腿：系统标签（t-*）、登记表/追踪器已有 id、或父单是系统入场单；
+    用户手动挂的单（app/api 且无系统父单证据）绝不被登记，避免后续被自动化撤改。
     """
     try:
         from scripts import okx_rest
         rows = okx_rest.pending_algo_orders(inst_id) or []
     except Exception:
         return 0
+    entry_ids = _entry_order_ids(inst_id, pos_side, entry_plan)
     ids: list[str] = []
     for row in rows:
         if not isinstance(row, Mapping):
@@ -136,6 +167,14 @@ def adopt_existing_protection_legs(inst_id: str, pos_side: str | None = None) ->
         if pos_side and row_side not in (str(pos_side).lower(), "net", ""):
             continue
         if not (row.get("slTriggerPx") or row.get("tpTriggerPx")):
+            continue
+        text = row_text(row)
+        parent = str(row.get("parentOrderId") or "").strip()
+        if parent and parent in entry_ids:
+            pass  # 父单是系统入场单：入场附带保护腿
+        elif text in MANUAL_TEXT_TOKENS:
+            continue
+        elif not (is_owned_leg(row) or text.startswith("t-")):
             continue
         ids.extend(leg_ids(row))
     unique = sorted(set(ids))
@@ -172,10 +211,13 @@ def is_manual_leg(row: Any, *, role: str | None = None, owned_ids: Iterable[str]
     """True = 用户手动挂的止盈/止损腿，自动化不得触碰。"""
     if not isinstance(row, Mapping):
         return False
+    text = row_text(row)
+    # Gate 的 app 文本只可能是 App 手动单，优先级高于登记表
+    if "app" in text.split():
+        return True
     owned = load_owned_leg_ids() if owned_ids is None else set(owned_ids)
     if any(pid in owned for pid in leg_ids(row)):
         return False
-    text = row_text(row)
     if any(tok in text for tok in OWNED_TEXT_TOKENS):
         return False
     r = str(role or "").lower()
@@ -208,11 +250,37 @@ def is_owned_leg(row: Any, *, role: str | None = None, owned_ids: Iterable[str] 
     return False
 
 
-def is_manual_pending_order(row: Any) -> bool:
-    """普通委托层面的手动保护单：止盈/止损/平仓类（reduceOnly）或 App 手动单，自动化不得撤。
+SYSTEM_ORDER_PREFIXES = ("t-aq", "t-oldfox", "t-astra", "t-r20")
 
-    只减仓的普通限价单在本系统里只可能是用户手动挂的止盈/止损（系统自己的止盈止损
-    走价格委托/保护腿，平仓走 IOC），因此一律不进入自动撤单清单。
+
+def _system_order_keys() -> set[str]:
+    """本地开仓意图登记的 ordId / clOrdId（系统历史挂单归属，兼容旧 api 回显）。"""
+    keys: set[str] = set()
+    try:
+        intents = json.loads((_data_dir() / "open_order_intents.json").read_text(encoding="utf-8"))
+    except Exception:
+        return keys
+    if not isinstance(intents, list):
+        return keys
+    for intent in intents:
+        if not isinstance(intent, Mapping):
+            continue
+        plan = intent.get("entry_plan") if isinstance(intent.get("entry_plan"), Mapping) else {}
+        for field in ("order_id", "client_order_id"):
+            value = str(plan.get(field) or intent.get(field) or "").strip()
+            if value:
+                keys.add(value)
+    return keys
+
+
+def is_manual_pending_order(row: Any, *, system_keys: Iterable[str] | None = None) -> bool:
+    """普通委托层面的手动单保护：自动化不得撤销。
+
+    判定为手动（True）：
+    - 只减仓/平仓类委托（reduceOnly / close）；
+    - 或带 ``app`` 文本的委托；
+    - 或文本/客户单号不是系统前缀（``t-aq``/``t-oldfox``/``t-astra``/``t-r20``）且
+      不在本地开仓意图登记表中的委托（用户通过 Gate 网页/API 手动挂的单回显为 api）。
     """
     if not isinstance(row, Mapping):
         return False
@@ -225,6 +293,17 @@ def is_manual_pending_order(row: Any) -> bool:
             return True
     text = str(row.get("clOrdId") or row.get("clientOrderId") or row.get("text") or "").strip().lower()
     if text == "app":
+        return True
+    if text.startswith(SYSTEM_ORDER_PREFIXES):
+        return False
+    ord_id = str(row.get("ordId") or row.get("orderId") or "").strip()
+    if text:
+        keys = _system_order_keys() if system_keys is None else set(system_keys)
+        if ord_id and ord_id in keys:
+            return False
+        if text in keys:
+            return False
+        # 非空且不是系统前缀：用户手动挂单
         return True
     return False
 

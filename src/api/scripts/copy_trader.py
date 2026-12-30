@@ -942,21 +942,40 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
             max_margin_usdt=max_margin,
         )
         final_sz = float(int(math.floor(final_sz + 1e-9)))
+        min_size_fallback = False
         if final_sz <= 0:
-            actions.append({
-                "action": "skip_open", "inst": inst, "side": side,
-                "reason": f"按风控定仓后不足最小 1 张（权益 {equity:.2f} U，1R≈{equity * _safe_float(rc.RISK_PER_TRADE_EQUITY_RATIO):.2f} U，止损距离 {abs(entry_px - stop_px):g}）",
-            })
-            continue
+            # 最小 1 张兜底：风控定仓不足最小张数时，若最小张数所需保证金在额度内则按最小张数跟入
+            floor_sz = max(1.0, _safe_float(getattr(spec, "min_size", 1.0), 1.0))
+            one_notional = floor_sz * max(0.0, _safe_float(spec.ct_val)) * max(0.0, entry_px)
+            one_margin = one_notional / max(1.0, float(leverage))
+            one_risk = abs(entry_px - stop_px) * max(0.0, _safe_float(spec.ct_val)) * floor_sz
+            if one_notional > 0 and one_margin > 0 and one_margin <= max_margin and one_margin <= available:
+                final_sz = floor_sz
+                risk_usdt = one_risk
+                margin_usdt = one_margin
+                min_size_fallback = True
+                LOGGER.info(
+                    "最小%.0f张兜底跟单 %s %s：风控定仓不足，按 %.0f 张开仓（保证金≈%.2fU，风险≈%.2fU）",
+                    floor_sz, inst, side, final_sz, margin_usdt, risk_usdt,
+                )
+            else:
+                actions.append({
+                    "action": "skip_open", "inst": inst, "side": side,
+                    "reason": f"按风控定仓后不足最小 1 张且 1 张保证金超限（权益 {equity:.2f} U，1R≈{equity * _safe_float(rc.RISK_PER_TRADE_EQUITY_RATIO):.2f} U，止损距离 {abs(entry_px - stop_px):g}）",
+                })
+                continue
 
         if dry_run:
-            actions.append({
+            open_action = {
                 "action": "open", "inst": inst, "side": side, "size": final_sz,
                 "leverage": leverage, "entry_px": entry_px, "stop_px": stop_px,
                 "take_profit_px": take_profit_px, "risk_usdt": round(risk_usdt, 4),
                 "margin_usdt": round(margin_usdt, 4), "risk_scale": round(risk_scale, 3),
                 "reason": "镜像主账户持仓",
-            })
+            }
+            if min_size_fallback:
+                open_action["min_size_fallback"] = True
+            actions.append(open_action)
             sub_positions[(inst, side)] = {"instId": inst, "posSide": side, "size": final_sz, "avgPx": entry_px, "margin": margin_usdt, "lever": leverage}
             available = max(0.0, available - margin_usdt)
             continue
@@ -1030,12 +1049,15 @@ def run_cycle(*, dry_run: bool = False, now: datetime | None = None) -> dict[str
             "avgPx": actual_entry, "margin": actual_margin, "lever": leverage,
         }
         available = max(0.0, available - actual_margin)
-        actions.append({
+        opened_action = {
             "action": "opened", "inst": inst, "side": side, "size": actual_size,
             "leverage": leverage, "entry_px": actual_entry, "stop_px": stop_px,
             "take_profit_px": take_profit_px, "risk_usdt": round(risk_usdt, 4),
             "margin_usdt": round(actual_margin, 4), "risk_scale": round(risk_scale, 3),
-        })
+        }
+        if min_size_fallback:
+            opened_action["min_size_fallback"] = True
+        actions.append(opened_action)
         LOGGER.info(
             "跟单开仓 %s %s %.0f 张 @%.6g 杠杆%dx 止损%.6g 止盈%.6g 风险%.2fU 保证金%.2fU",
             inst, side, actual_size, actual_entry, leverage, stop_px, take_profit_px, risk_usdt, actual_margin,

@@ -324,7 +324,7 @@ def manage_position_tp_and_trailing(f, curr_pos, trackers, timestamp_full, execu
     if _is_new_tracker:
         try:
             from scripts.trader.protection_ownership import adopt_existing_protection_legs
-            adopt_existing_protection_legs(inst_id, _pos_side)
+            adopt_existing_protection_legs(inst_id, _pos_side, _entry_plan)
         except Exception:
             pass
     if not t.get("strategy_version") and _entry_plan.get("strategy_version"):
